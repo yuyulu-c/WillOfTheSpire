@@ -22,7 +22,7 @@ public static class Entry
         harmony.CreateClassProcessor(typeof(SelectHooks)).Patch();
         harmony.CreateClassProcessor(typeof(RunHooks)).Patch();
         harmony.CreateClassProcessor(typeof(DuelHooks)).Patch();
-        Log.Info($"[WillOfTheSpire] 0.4.0 / {ModHelper.GetGameVersion()} / F8: lobby preview");
+        Log.Info($"[WillOfTheSpire] 0.4.1 / {ModHelper.GetGameVersion()} / F8: lobby preview");
     }
 }
 

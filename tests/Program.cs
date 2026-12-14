@@ -39,6 +39,7 @@ internal static partial class Checks
             ("Real packets and simulated host/client exchange", Network),
             ("Avatar eligibility and deck transfer", Decks),
             ("New run roster binding", Seating),
+            ("Solo selection through first Will hand", Activation),
             ("Boss turns and combat piles", Turns),
             ("Two-party duel consent and turn exchange", Duel),
             ("Avatar cards, relics and turn boundaries", AvatarRules),
@@ -51,6 +52,57 @@ internal static partial class Checks
             Console.WriteLine("PASS  " + item.Name);
         }
         Console.WriteLine($"Passed {cases.Length} groups ({passed} rule assertions + game contract checks).");
+    }
+
+    private static void Activation()
+    {
+        var room = new Room(1, 1, _ => { });
+        void Start(params ulong[] ids)
+        {
+            room.Start(DraftMode.Volunteer, ids);
+            foreach (ulong id in ids.Skip(1))
+                room.Handle(new DraftMessage
+                {
+                    Version = DraftMessage.Build, Revision = room.Revision, Kind = PacketKind.Reply
+                }, id);
+        }
+
+        Start(1, 2);
+        room.SelectPractice(DrillMode.Loopback);
+        Assert(room.Practice is null, "draft required");
+        room.Draw();
+        Assert(room.Winner.HasValue && room.BindPractice([99], 99) is null, "drawing alone is not opt-in");
+        foreach (var mode in Enum.GetValues<DrillMode>())
+        {
+            room.SelectPractice(mode);
+            room.Refresh();
+            var seats = room.BindPractice([99], 99) ?? throw new Exception("Lost selection " + mode);
+            Assert(seats.IsSoloDrill && seats.Practice == mode && seats.Roster.Will == room.Winner,
+                "selection captured without reading the dialog");
+            Assert(seats.UsesLoopback == (mode != DrillMode.Direct), "correct console");
+            if (!seats.UsesLoopback) continue;
+            var deck = new TurnDeck(new Random(0), seats.Form);
+            Assert(deck.Begin() && deck.HasPlay, "first Will turn can start");
+            DuelMessage view = default;
+            var link = new LoopbackLink(seats.Roster.Will, frame => view = frame);
+            link.Exchange.Offer(deck, [new EnemyView("A", 25, 0, 0, 0, 0)]);
+            Assert(view is { Kind: DuelKind.Turn, Round: 1, Energy: 3, Hand.Length: 5, Playable: > 0 }
+                && view.Form == seats.Form, "playable first offer");
+        }
+        Assert(room.BindPractice([98], 99) is null && room.BindPractice([99, 1], 99) is null,
+            "wrong player or roster");
+        room.SelectPractice(null);
+        Assert(room.BindPractice([99], 99) is null, "explicit opt-out");
+        room.SelectPractice((DrillMode)100);
+        Assert(room.Practice is null, "unknown mode");
+        room.SelectPractice(DrillMode.Loopback);
+        Start(1, 2);
+        room.Draw();
+        Assert(room.BindPractice([99], 99) is null, "redraft clears opt-in");
+        Start(1, 2, 3);
+        room.Draw();
+        room.SelectPractice(DrillMode.Loopback);
+        Assert(room.Winner.HasValue && room.Practice is null, "two seats only");
     }
 
     private static void Roles()

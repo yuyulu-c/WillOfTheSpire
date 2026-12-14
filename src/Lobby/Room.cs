@@ -25,6 +25,23 @@ internal sealed class Room(ulong local, ulong host, Action<DraftMessage> send)
         Seats.Count == 2 && Seats.All(s => s.Compatible);
     public event Action? Changed;
 
+    // No selection means a normal run. Direct is a real drill, not the default.
+    public DrillMode? Practice { get; private set; }
+
+    public void SelectPractice(DrillMode? mode)
+    {
+        Practice = IsCompatible && Winner.HasValue && Seats.Count == 2 &&
+            mode is DrillMode choice && Enum.IsDefined(choice) ? choice : null;
+        Changed?.Invoke();
+    }
+
+    public RunSeats? BindPractice(IEnumerable<ulong> players, ulong localId)
+    {
+        if (Practice is not DrillMode choice || !IsCompatible) return null;
+        var seats = RunSeats.Bind(Winner, Seats, players, localId, true);
+        return seats is null ? null : seats with { Practice = choice };
+    }
+
     public void Consent()
     {
         if (Approved || !IsCompatible || Seats.Count != 2 || !Winner.HasValue) return;
@@ -40,6 +57,7 @@ internal sealed class Room(ulong local, ulong host, Action<DraftMessage> send)
     {
         if (!IsHost) return;
         draft.Reset(mode, members);
+        Practice = null;
         approvals = 0;
         Publish();
     }

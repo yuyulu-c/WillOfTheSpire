@@ -3,9 +3,9 @@ using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using WillOfTheSpire.Rules;
 using MegaCrit.Sts2.Core.Entities.Players;
-using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Logging;
 
 namespace WillOfTheSpire.Lobby;
 
@@ -22,10 +22,9 @@ internal sealed class Preview : IDisposable
     private Button draw = null!;
     private Button reset = null!;
     private Button[] bots = [];
-    private Button? drill;
+    private Label? drillStatus;
     private OptionButton? practice;
     private Button? duel;
-    private uint? armedRevision;
 
     internal RunSeats? Pair(StartRunLobby lobby)
     {
@@ -36,15 +35,10 @@ internal sealed class Preview : IDisposable
 
     internal RunSeats? Capture(StartRunLobby lobby, List<Player> players)
     {
-        if (disposed || !ReferenceEquals(lobby, Screen.Lobby) || room.Winner is null ||
+        if (disposed || link is null || !ReferenceEquals(lobby, Screen.Lobby) || room.Winner is null ||
             !room.IsCompatible) return null;
-        bool solo = link is null;
-        if (solo && (armedRevision != room.Revision || lobby.NetService.Type != NetGameType.Singleplayer ||
-            lobby.GameMode != GameMode.Standard || lobby.IsCustom)) return null;
-        var seats = RunSeats.Bind(room.Winner, room.Seats, players.Select(p => p.NetId),
-            lobby.NetService.NetId, solo);
-        if (!solo || seats is null || practice is null) return seats;
-        return seats with { Practice = (DrillMode)practice.GetSelectedId() };
+        return RunSeats.Bind(room.Winner, room.Seats, players.Select(p => p.NetId),
+            lobby.NetService.NetId, false);
     }
 
     public Preview(NCharacterSelectScreen screen, LobbyLink? link)
@@ -52,6 +46,8 @@ internal sealed class Preview : IDisposable
         Screen = screen;
         this.link = link;
         room = link?.Room ?? new Room(1, 1, _ => { });
+        if (link is null && screen.Lobby is { } lobby)
+            RunHooks.BindLobby(lobby, room);
         room.Changed += Render;
         screen.TreeExiting += Dispose;
     }
@@ -114,18 +110,25 @@ internal sealed class Preview : IDisposable
                 Reply(seat.Id, !seat.Volunteer);
             })).ToArray();
             practice = new OptionButton();
-            practice.AddItem(T("原双边试战 · 训练牌组", "Direct | Training"), (int)DrillMode.Direct);
-            practice.AddItem(T("单机双端模拟 · 训练牌组", "Loopback | Training"), (int)DrillMode.Loopback);
-            practice.AddItem(T("单机双端模拟 · 仪式兽（连击）", "Loopback | Ceremonial Beast"), (int)DrillMode.Beast);
-            practice.AddItem(T("单机双端模拟 · 乐加维林主母（浅眠）", "Loopback | Lagavulin Matriarch"), (int)DrillMode.Matriarch);
-            practice.AddItem(T("单机双端模拟 · 瀑布巨人（压力）", "Loopback | Waterfall Giant"), (int)DrillMode.Giant);
+            practice.AddItem(T("关闭试战 · 普通开局", "Off | Normal run"), 0);
+            void AddMode(DrillMode mode, string name) =>
+                practice.AddItem(name + T("（不存档）", " (no save)"), (int)mode + 1);
+            AddMode(DrillMode.Direct, T("原双边试战 · 训练牌组", "Direct | Training"));
+            AddMode(DrillMode.Loopback, T("单机双端模拟 · 训练牌组", "Loopback | Training"));
+            AddMode(DrillMode.Beast, T("单机双端模拟 · 仪式兽（连击）", "Loopback | Ceremonial Beast"));
+            AddMode(DrillMode.Matriarch, T("单机双端模拟 · 乐加维林主母（浅眠）", "Loopback | Lagavulin Matriarch"));
+            AddMode(DrillMode.Giant, T("单机双端模拟 · 瀑布巨人（压力）", "Loopback | Waterfall Giant"));
             practice.Select(0);
             content.AddChild(practice);
-            drill = Add(Row(content), "", () =>
+            drillStatus = new Label();
+            content.AddChild(drillStatus);
+            practice.ItemSelected += index =>
             {
-                armedRevision = armedRevision == room.Revision ? null : room.Revision;
-                Render();
-            });
+                int id = practice.GetItemId((int)index);
+                room.SelectPractice(id > 0 ? (DrillMode)(id - 1) : null);
+                if (Screen.Lobby is { } lobby) RunHooks.BindLobby(lobby, room);
+                Log.Info($"[WillOfTheSpire] Selected drill: {room.Practice?.ToString() ?? "Off"}");
+            };
             Start(DraftMode.Volunteer);
         }
     }
@@ -162,15 +165,16 @@ internal sealed class Preview : IDisposable
     private void Render()
     {
         if (window is null) return;
-        if (drill is not null)
+        if (practice is not null && drillStatus is not null)
         {
-            drill.Visible = room.Winner.HasValue && room.Seats.Count == 2 &&
+            practice.Visible = drillStatus.Visible = room.Winner.HasValue && room.Seats.Count == 2 &&
                 Screen.Lobby is { GameMode: GameMode.Standard, IsCustom: false };
-            practice!.Visible = drill.Visible;
-            practice.Disabled = armedRevision == room.Revision;
-            drill.Text = armedRevision == room.Revision
-                ? T("已启用双边试战（不存档）· 点击取消", "Drill enabled (no save) | Cancel")
-                : T("启用双边试战（本局不存档）", "Enable solo drill (no run save)");
+            practice.Select(room.Practice is DrillMode mode ? practice.GetItemIndex((int)mode + 1) : 0);
+            drillStatus.Text = room.Practice.HasValue
+                ? T("试战已启用 · 本局不存档", "Drill enabled | No run save")
+                : T("试战未启用 · 按原版规则开局", "Drill off | Normal run");
+            window.OkButtonText = room.Practice.HasValue
+                ? T("保留试战并关闭", "Keep drill and close") : T("关闭", "Close");
         }
         bool enabled = room.Mode != DraftMode.Off && room.IsCompatible;
         if (duel is not null)

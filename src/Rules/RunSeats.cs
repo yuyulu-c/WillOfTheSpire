@@ -6,6 +6,7 @@ internal enum DrillMode { Direct, Loopback, Beast, Matriarch, Giant }
 internal sealed record RunSeats(Roster Roster, bool IsWill, bool IsSoloDrill)
 {
     public DrillMode Practice { get; init; }
+    public bool UsesLoopback => IsSoloDrill && Practice != DrillMode.Direct;
     public Avatar? Form => Practice switch
     {
         DrillMode.Beast => Avatar.CeremonialBeast,

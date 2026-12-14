@@ -19,11 +19,39 @@ internal static class RunHooks
     private static readonly ConditionalWeakTable<Player, RunSeats> Pending = new();
     private static readonly ConditionalWeakTable<RunState, RunSeats> Sessions = new();
     private static readonly ConditionalWeakTable<ICombatState, TurnDeck> Decks = new();
+    // Player generation may run after the F8 dialog or selection screen is gone.
+    // Read only the matching lobby's decision, never Godot widget state at launch.
+    private static readonly ConditionalWeakTable<StartRunLobby, Lobby.Room> SoloRooms = new();
+
+    internal static void BindLobby(StartRunLobby lobby, Lobby.Room room) =>
+        SoloRooms.AddOrUpdate(lobby, room);
 
     [HarmonyPostfix, HarmonyPatch(typeof(StartRunLobby), nameof(StartRunLobby.GeneratePlayers))]
     private static void Generated(StartRunLobby __instance, List<Player> __result)
     {
-        var seats = SelectHooks.Capture(__instance, __result);
+        RunSeats? seats;
+        if (__instance.NetService.Type == NetGameType.Singleplayer)
+        {
+            if (!SoloRooms.TryGetValue(__instance, out var room) || room.Practice is null)
+            {
+                Log.Info("[WillOfTheSpire] Normal start: " +
+                    (room is null ? "no F8 lobby" : "drill off"));
+                return;
+            }
+            if (__instance.GameMode != GameMode.Standard || __instance.IsCustom)
+            {
+                Log.Warn($"[WillOfTheSpire] Drill skipped: mode={__instance.GameMode}, custom={__instance.IsCustom}");
+                return;
+            }
+            seats = room.BindPractice(__result.Select(p => p.NetId), __instance.NetService.NetId);
+            if (seats is null)
+            {
+                Log.Warn($"[WillOfTheSpire] Drill skipped: seat mismatch, generated={__result.Count}");
+                return;
+            }
+            Log.Info($"[WillOfTheSpire] Bound drill: {seats.Practice}");
+        }
+        else seats = SelectHooks.Capture(__instance, __result);
         if (seats is not null)
             Pending.AddOrUpdate(__result[0], seats);
     }
@@ -33,9 +61,18 @@ internal static class RunHooks
     {
         DuelHooks.Attach(state);
         if (state.Players.Count != 1 || !Pending.TryGetValue(state.Players[0], out var seats) ||
-            !seats.IsSoloDrill || state.GameMode != GameMode.Standard || state.IsCustomGame) return;
+            !seats.IsSoloDrill)
+        {
+            Log.Info("[WillOfTheSpire] No matching solo drill at run setup.");
+            return;
+        }
 
         Pending.Remove(state.Players[0]);
+        if (state.GameMode != GameMode.Standard || state.IsCustomGame)
+        {
+            Log.Warn($"[WillOfTheSpire] Drill skipped at setup: mode={state.GameMode}, custom={state.IsCustomGame}");
+            return;
+        }
         Sessions.AddOrUpdate(state, seats);
         shouldSave = false;
         Log.Info($"[WillOfTheSpire] Solo drill: {seats.Practice}. Run saving disabled for this session.");
@@ -77,12 +114,17 @@ internal static class RunHooks
         await preparation;
         try
         {
-            if (CombatManager.Instance.IsOverOrEnding || !combat.Enemies.Any(e => e.IsHittable)) return;
+            if (CombatManager.Instance.IsOverOrEnding || !combat.Enemies.Any(e => e.IsHittable))
+            {
+                Log.Info("[WillOfTheSpire] Turn skipped: combat ending or no hittable enemy.");
+                return;
+            }
             var deck = Decks.GetValue(combat, _ => new TurnDeck(new Random(), seats?.Form));
             if (!deck.Begin()) return;
             try
             {
-                if (duel is null && seats is { IsSoloDrill: true, Practice: not DrillMode.Direct })
+                if (deck.Round == 1) Log.Info($"[WillOfTheSpire] First Will turn: {seats?.Practice.ToString() ?? "Duel"}");
+                if (duel is null && seats is { UsesLoopback: true })
                     await TrainingTurn.Loopback(combat, deck, seats.Roster.Will);
                 else
                     await TrainingTurn.Play(combat, deck, duel);

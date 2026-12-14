@@ -10,7 +10,7 @@ public enum PacketKind : byte { Query, Acknowledge, Reply, Snapshot, Consent }
 public struct DraftMessage : INetMessage
 {
     // Keep the handshake layout stable and bump this tag with the manifest.
-    public const uint Build = 0x000400;
+    public const uint Build = 0x000401;
     public byte Consents;
     public uint Version;
     public PacketKind Kind;

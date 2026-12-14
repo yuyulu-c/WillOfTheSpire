@@ -4,6 +4,7 @@ using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Runs;
@@ -46,7 +47,11 @@ internal static class TrainingTurn
     public static async Task Loopback(ICombatState combat, TurnDeck deck, ulong will)
     {
         var room = NCombatRoom.Instance;
-        if (room is null || !room.IsInsideTree()) return;
+        if (room is null || !room.IsInsideTree())
+        {
+            Log.Warn("[WillOfTheSpire] Cannot open loopback: no active combat scene.");
+            return;
+        }
         var manager = CombatManager.Instance;
         var combatId = manager.CurrentCombatId;
         bool Live() => GodotObject.IsInstanceValid(room) && room.IsInsideTree() &&
@@ -59,11 +64,20 @@ internal static class TrainingTurn
         console = new WillConsole(room, link.Submit, local: true);
         try
         {
+            if (!Live() || !deck.HasPlay)
+            {
+                Log.Warn($"[WillOfTheSpire] Loopback unavailable: side={combat.CurrentSide}, inProgress={manager.IsInProgress}, hasPlay={deck.HasPlay}");
+                return;
+            }
             while (Live() && deck.HasPlay)
             {
                 // Keep this exact order until the next offer, even if a target dies.
                 var targets = combat.Enemies.Where(e => Legal(e, combat)).ToArray();
-                if (targets.Length == 0) return;
+                if (targets.Length == 0)
+                {
+                    Log.Info("[WillOfTheSpire] Loopback ended: no legal targets.");
+                    return;
+                }
                 link.Exchange.Offer(deck, VisibleEnemies(targets));
                 ulong last = Time.GetTicksMsec();
                 while (deck.Active)
@@ -76,7 +90,12 @@ internal static class TrainingTurn
                     last = now;
                     if (!deck.Active) return;
                     var next = link.Exchange.Take();
-                    if (!console.Visible || next is { Kind: DuelKind.Pass }) return;
+                    if (next is { Kind: DuelKind.Pass }) return;
+                    if (!console.Visible)
+                    {
+                        Log.Warn("[WillOfTheSpire] Loopback panel not visible without a pass.");
+                        return;
+                    }
                     int seconds = (int)Math.Ceiling(deck.Remaining);
                     if (oldSeconds != seconds) console.Clock(seconds);
                     if (next is not { } command) continue;

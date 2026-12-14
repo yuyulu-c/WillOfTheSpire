@@ -1,8 +1,14 @@
-# 交接与版本流程 · v0.4.0
+# 交接与版本流程 · v0.4.1
 
 日期：2026-12-14。已有本地 Git 仓库，分支 main 跟踪 origin/main。作者账号 yuyulu-c。作者自行提交，每版末尾提供命令，不自动提交或发布。正式 UI 暂缓。
 
 ## 本轮交接
+
+- 作者已上传 v0.4.0，实测单机双端跳过意志回合。两次开局均有普通 run 存档，无 Solo drill 或意志回合异常记录。确定未进入试战，但旧日志无法区分未启用、选人界面状态丢失等原因。
+- v0.4.1：Preview 的下拉选择直接更新 Room.Practice，默认关闭，重置或换席清空。RunHooks 通过当前 StartRunLobby 获取选择，再按生成的 Player 绑定本局。仅匹配的普通单人试战禁用本局保存。不设置全局「下一局」标记。版本校验随补丁更新。
+- 离线检查 11 组、390 条规则断言及游戏接口检查通过。新增单机抽签、关闭、重抽、错误席位与四套双端首轮发牌检查，不覆盖 Godot 弹窗和实机开局。优先按 [启动回归清单](TESTING.md) 核对训练牌组与化身，再考虑发 [预发布版](RELEASE-v0.4.1.md)。Steam 双机仍未测。
+
+## v0.4.0 历史记录
 
 - 作者反馈现有单人测试无问题，因机器数量限制暂无法双机测试。后续优先让单台机器能验证玩法，不把 Steam 双机标成已通过。0.3.0 的本地源码在开始本版时尚未提交，以下命令按合并提交一版准备。
 - 普通单人 F8 模拟两席抽取后可从原双边试战、单机双端训练和三种化身中选择。RunSeats.Practice 绑定本次新局。模式默认 Direct，只有选择 Loopback 或化身时才由 TrainingTurn.Loopback 打开同一个 WillConsole。LoopbackLink 用游戏 PacketWriter/PacketReader 往返，两边不共享手牌实例，TurnExchange 校验步骤、牌位、目标和可用标记。没有建立 Steam 连接。
@@ -68,7 +74,7 @@
 git status --short
 git branch --show-current
 git remote -v
-git add -- Directory.Build.props README.md CHANGELOG.md docs/HANDOFF.md docs/TESTING.md docs/RELEASE-v0.2.0.md docs/RELEASE-v0.4.0.md src tests
+git add -- Directory.Build.props README.md CHANGELOG.md docs/HANDOFF.md docs/TESTING.md docs/RELEASE-v0.4.1.md src tests
 git diff --cached --stat
 git diff --cached --check
 git diff --cached
@@ -77,10 +83,10 @@ git diff --cached
 确认分支非空、远端归属正确、暂存区只有本次要发布的文件后，才执行：
 
 ```powershell
-git commit -m "feat: v0.4.0 双人试战、单机双端模拟与三套化身练习"
+git commit -m "fix: v0.4.1 修复单机试战启用与开局绑定"
 git push origin main
-git tag -a v0.4.0 -m "尖塔意志 v0.4.0 单机双端模拟与化身练习"
-git push origin v0.4.0
+git tag -a v0.4.1 -m "尖塔意志 v0.4.1 单机试战启动热修复"
+git push origin v0.4.1
 git log -1 --oneline
 ```
 

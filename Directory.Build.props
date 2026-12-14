@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>13</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <GameDir Condition="'$(GameDir)' == ''">$(STS2_DIR)</GameDir>
     <GameDir Condition="'$(GameDir)' == ''">$(MSBuildThisFileDirectory)..\Slay the Spire 2</GameDir>
     <DataDir>$(GameDir)\data_sts2_windows_x86_64</DataDir>
