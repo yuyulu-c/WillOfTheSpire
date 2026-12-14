@@ -1,0 +1,12 @@
+{
+  "id": "WillOfTheSpire",
+  "name": "尖塔意志 / Will of the Spire",
+  "author": "Will of the Spire",
+  "version": "0.1.0",
+  "description": "房间身份分配原型，选人界面按 F8。尚未改变战斗。Lobby role preview: F8 on character select. No combat changes.",
+  "has_dll": true,
+  "has_pck": false,
+  "affects_gameplay": true,
+  "dependencies": [],
+  "min_game_version": "0.115.0"
+}

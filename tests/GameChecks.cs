@@ -1,0 +1,50 @@
+using System.Reflection;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Multiplayer.Serialization;
+using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
+using WillOfTheSpire;
+using WillOfTheSpire.Lobby;
+
+internal static class GameChecks
+{
+    public static void Manifest()
+    {
+        using var input = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "WillOfTheSpire.json"));
+        var manifest = ModManifest.ReadFromStream(input, out var errors);
+        var entry = typeof(Entry);
+        var attr = entry.GetCustomAttribute<ModInitializerAttribute>();
+        var build = entry.Assembly.GetName().Version!;
+        if (DraftMessage.Build != (uint)((build.Major << 16) | (build.Minor << 8) | build.Build))
+            throw new Exception("Update the lobby version");
+        if (manifest is null || errors is { Count: > 0 } || !manifest.hasDll || manifest.hasPck ||
+            !manifest.affectsGameplay || manifest.id != entry.Assembly.GetName().Name ||
+            manifest.version != entry.Assembly.GetName().Version!.ToString(3) ||
+            attr is null || entry.GetMethod(attr.initializerMethod) is not { IsStatic: true })
+            throw new Exception("Manifest or initializer mismatch");
+    }
+
+    public static DraftMessage RoundTrip(DraftMessage value)
+    {
+        var writer = new PacketWriter();
+        value.Serialize(writer);
+        var reader = new PacketReader();
+        reader.Reset(writer.Buffer);
+        var result = new DraftMessage();
+        result.Deserialize(reader);
+        if (reader.BitPosition != writer.BitPosition || value.Winner != result.Winner ||
+            !(value.Seats ?? []).SequenceEqual(result.Seats ?? []))
+            throw new Exception("Packet mismatch");
+        return result;
+    }
+
+    public static void Hooks()
+    {
+        var harmony = new Harmony("WillOfTheSpire.OfflineChecks");
+        harmony.CreateClassProcessor(typeof(SelectHooks)).Patch();
+        var names = harmony.GetPatchedMethods().Where(m => m.DeclaringType == typeof(NCharacterSelectScreen))
+            .Select(m => m.Name).ToHashSet();
+        if (!names.SetEquals(["OnSubmenuOpened","_Input","OnSubmenuClosed"]))
+            throw new Exception("Unexpected hooks");
+    }
+}

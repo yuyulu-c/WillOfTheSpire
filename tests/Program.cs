@@ -1,0 +1,173 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using WillOfTheSpire.Lobby;
+using WillOfTheSpire.Rules;
+
+// Only the local test executable resolves game DLLs. None are copied to the mod.
+var dir = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>()
+    .Single(a => a.Key == "GameData").Value!;
+AssemblyLoadContext.Default.Resolving += (ctx, name) =>
+{
+    var path = Path.GetFullPath(Path.Combine(dir, name.Name + ".dll"));
+    return File.Exists(path) ? ctx.LoadFromAssemblyPath(path) : null;
+};
+Checks.Run();
+
+internal static class Checks
+{
+    private static int passed;
+    private static void Assert(bool ok, string scenario)
+    {
+        if (!ok) throw new Exception(scenario);
+        ++passed;
+    }
+
+    private static void Reject(Action attempt)
+    {
+        try { attempt(); }
+        catch (ArgumentException) { passed++; return; }
+        throw new Exception("Unexpected acceptance");
+    }
+
+    public static void Run()
+    {
+        var cases = new (string Name, Action Check)[]
+        {
+            ("Game manifest and initializer", GameChecks.Manifest),
+            ("Roster and volunteer rules", Roles),
+            ("Real packets and simulated host/client exchange", Network),
+            ("Avatar eligibility and deck transfer", Decks),
+            ("Harmony targets", GameChecks.Hooks)
+        };
+        foreach (var item in cases)
+        {
+            item.Check();
+            Console.WriteLine("PASS  " + item.Name);
+        }
+        Console.WriteLine($"Passed {cases.Length} groups ({passed} rule assertions + game contract checks).");
+    }
+
+    private static void Roles()
+    {
+        var draft = new Draft(0);
+        Reject(() => draft.Reset(DraftMode.Random, [0,0]));
+        Reject(() => draft.Reset(DraftMode.Random, [1,2]));
+        Reject(() => draft.Reset(DraftMode.Random, [0,1,2,3,4]));
+        draft.Reset(DraftMode.Random, [0]);
+        Assert(!draft.CanDraw, "one seat");
+        var rng = new Random(100);
+        for (int size = 2; size <= 4; size++)
+        {
+            ulong[] ids = Enumerable.Range(0,size).Select(i => (ulong)i).ToArray();
+            foreach (var mode in new[] { DraftMode.Random, DraftMode.Volunteer })
+            for (int mask = 0; mask < (1 << size); mask++)
+            {
+                draft.Reset(mode, ids);
+                foreach (var id in ids)
+                    draft.Receive(id, draft.Revision, true, (mask & (1 << (int)id)) != 0);
+                var roster = draft.Draw(rng);
+                Assert(!draft.CanDraw && !roster.Climbers.Contains(roster.Will) &&
+                    roster.Climbers.Count == size-1, "role isolation");
+                Assert(roster.HealthPercent == new[] {100,175,250}[size-2] &&
+                    roster.AllowCoopRewards == (size > 2), "scaling");
+                Assert(mode == DraftMode.Random || mask == 0 || (mask & (1 << (int)roster.Will)) != 0,
+                    "volunteer restriction");
+            }
+        }
+    }
+
+    private static void Network()
+    {
+        const ulong h = 0, c = 76561199000000001, d = ulong.MaxValue;
+        var queue = new Queue<(ulong From, DraftMessage Message)>();
+        Room New(ulong id) => new(id,h,m => queue.Enqueue((id,GameChecks.RoundTrip(m))));
+        var host = New(h);
+        var clients = new[] {New(c), New(d)};
+        void Pump()
+        {
+            int remaining = 30;
+            while (queue.TryDequeue(out var pair))
+            {
+                if (--remaining < 0) throw new Exception("Packet loop");
+                if (pair.From == h)
+                    foreach (var client in clients) client.Handle(pair.Message,h);
+                else host.Handle(pair.Message,pair.From);
+            }
+        }
+
+        host.Start(DraftMode.Volunteer,[h,c,d]);
+        Assert(!host.CanDraw, "await all");
+        var old = queue.Peek().Message;
+        Pump();
+        Assert(host.CanDraw, "handshake");
+        clients[0].Volunteer(true);
+        Pump();
+        host.Handle(new DraftMessage { Kind = PacketKind.Acknowledge, Version = DraftMessage.Build,
+            Revision = host.Revision }, c);
+        Assert(host.Seats.Single(s => s.Id == c).Volunteer, "late acknowledgement preserves signup");
+        host.Handle(new DraftMessage { Kind = PacketKind.Reply, Version = DraftMessage.Build,
+            Revision = host.Revision - 1 }, c);
+        Assert(host.Seats.Single(s => s.Id == c).Volunteer, "stale reply ignored");
+        clients[0].Draw();
+        Assert(clients[0].Winner is null, "host only");
+        host.Draw();
+        Pump();
+        Assert(clients.All(x => x.Winner == c) && host.Winner == c, "same winner");
+        clients[0].Handle(old,h);
+        Assert(clients[0].Winner == c, "late snapshot");
+        host.Start(DraftMode.Random,[h,c]);
+        var bad = new DraftMessage { Kind=PacketKind.Reply, Version=99, Revision=host.Revision };
+        host.Handle(bad,c);
+        Assert(!host.CanDraw && host.Winner is null, "version gate");
+        bad.Version = DraftMessage.Build;
+        host.Handle(bad,d);
+        Assert(!host.CanDraw, "not a member");
+        Pump();
+        Assert(host.CanDraw && clients[0].Winner is null, "new roster");
+        host.Start(DraftMode.Volunteer,[h,c]);
+        Pump();
+        host.Volunteer(true);
+        host.Draw();
+        Pump();
+        Assert(clients[0].Winner == 0, "zero is a valid ID");
+        host.Start(DraftMode.Volunteer,[h,c,d]);
+        Assert(host.Winner is null && !host.CanDraw && !host.Seats.Any(s => s.Volunteer),
+            "join invalidates draft");
+        Pump();
+        clients[1].Refresh();
+        Pump();
+        Assert(host.CanDraw && clients[1].Seats.Count == 3, "late join resync");
+        var forged = old;
+        forged.Revision = 100;
+        clients[1].Handle(forged,c);
+        Assert(clients[1].Revision == host.Revision, "only host sends snapshots");
+        host.Start(DraftMode.Off,[h,c]);
+        Pump();
+        Assert(clients[0].Mode == DraftMode.Off && !host.CanDraw, "off");
+    }
+
+    private static void Decks()
+    {
+        var first = Chapter.Candidates(Region.Overgrowth,Avatar.TheKin);
+        Assert(first.Count == 2 && first.Contains(Avatar.Vantom), "region");
+        Assert(Chapter.Candidates(Region.Glory,Avatar.Queen,Avatar.TestSubject).Single()
+            == Avatar.Aeonglass, "double boss");
+        Reject(() => Chapter.Candidates(Region.Hive, Avatar.Queen));
+        Reject(() => Chapter.BuildDeck(Region.Hive, Avatar.Queen, []));
+        Reject(() => Chapter.Candidates(Region.Glory, Avatar.Queen, Avatar.Queen));
+        var a = Chapter.BuildDeck(Region.Overgrowth,Avatar.Vantom,[]).ToArray();
+        Assert(a.Length == 11, "first");
+        a[5] = a[5] with { Upgraded = true };
+        var b = Chapter.BuildDeck(Region.Hive,Avatar.TheInsatiable,a,5,10,0,1,2);
+        Assert(b.Count == 14 && b[9].Upgraded && b[9].Origin == Avatar.TheInsatiable &&
+            b[10] == a[10], "second and signature");
+        var c = Chapter.BuildDeck(Region.Glory,Avatar.Queen,b,9,10);
+        Assert(c.Count == 10 && c[8].Upgraded && c[8].Origin == Avatar.Queen &&
+            c[9].Origin == Avatar.Vantom, "third");
+        Assert(Chapter.BuildDeck(Region.Glory,Avatar.Queen,b).Count == 8, "skip");
+        Assert(Chapter.BuildDeck(Region.Glory,Avatar.Queen,b,0,1,2,3,4,5,6,7).Count == 16, "max");
+        Reject(() => Chapter.BuildDeck(Region.Glory,Avatar.Queen,b,0,0));
+        Reject(() => Chapter.BuildDeck(Region.Hive,Avatar.KaiserCrab,a,0,1,2,3,4,5));
+        Reject(() => Chapter.BuildDeck(Region.Hive,Avatar.KaiserCrab,a,-1));
+    }
+}

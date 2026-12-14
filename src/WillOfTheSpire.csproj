@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <InternalsVisibleTo Include="Checks" />
+  </ItemGroup>
+  <Target Name="StageMod" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath);$(MSBuildProjectDirectory)\WillOfTheSpire.json"
+          DestinationFolder="$(MSBuildProjectDirectory)\..\artifacts\$(Configuration)\WillOfTheSpire" />
+  </Target>
+</Project>
