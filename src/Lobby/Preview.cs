@@ -2,6 +2,10 @@ using Godot;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using WillOfTheSpire.Rules;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
+using MegaCrit.Sts2.Core.Runs;
 
 namespace WillOfTheSpire.Lobby;
 
@@ -18,6 +22,19 @@ internal sealed class Preview : IDisposable
     private Button draw = null!;
     private Button reset = null!;
     private Button[] bots = [];
+    private Button? drill;
+    private uint? armedRevision;
+
+    internal RunSeats? Capture(StartRunLobby lobby, List<Player> players)
+    {
+        if (disposed || !ReferenceEquals(lobby, Screen.Lobby) || room.Winner is null ||
+            !room.IsCompatible) return null;
+        bool solo = link is null;
+        if (solo && (armedRevision != room.Revision || lobby.NetService.Type != NetGameType.Singleplayer ||
+            lobby.GameMode != GameMode.Standard || lobby.IsCustom)) return null;
+        return RunSeats.Bind(room.Winner, room.Seats, players.Select(p => p.NetId),
+            lobby.NetService.NetId, solo);
+    }
 
     public Preview(NCharacterSelectScreen screen, LobbyLink? link)
     {
@@ -51,7 +68,7 @@ internal sealed class Preview : IDisposable
         window.AddChild(content);
         content.AddThemeConstantOverride("separation", 12);
         content.AddChild(new Label { Text = link is null
-            ? T("单机模拟 · 不改变实际对局", "Offline simulation | No changes to the run")
+            ? T("单机模拟 · 双边试战仅支持双席位普通新局", "Solo drill | Two seats, new standard runs only")
             : T("多人房间 · 仅预演身份，开局仍为原版规则", "Multiplayer preview | The run still uses vanilla rules") });
         status = new Label { CustomMinimumSize = new Vector2(460, 152) };
         content.AddChild(status);
@@ -83,6 +100,11 @@ internal sealed class Preview : IDisposable
                 var seat = room.Seats[n - 1];
                 Reply(seat.Id, !seat.Volunteer);
             })).ToArray();
+            drill = Add(Row(content), "", () =>
+            {
+                armedRevision = armedRevision == room.Revision ? null : room.Revision;
+                Render();
+            });
             Start(DraftMode.Volunteer);
         }
     }
@@ -119,6 +141,14 @@ internal sealed class Preview : IDisposable
     private void Render()
     {
         if (window is null) return;
+        if (drill is not null)
+        {
+            drill.Visible = room.Winner.HasValue && room.Seats.Count == 2 &&
+                Screen.Lobby is { GameMode: GameMode.Standard, IsCustom: false };
+            drill.Text = armedRevision == room.Revision
+                ? T("已启用双边试战（不存档）· 点击取消", "Drill enabled (no save) | Cancel")
+                : T("启用双边试战（本局不存档）", "Enable solo drill (no run save)");
+        }
         bool enabled = room.Mode != DraftMode.Off && room.IsCompatible;
         bool open = enabled && room.Winner is null;
         bool signup = open && room.Mode == DraftMode.Volunteer;

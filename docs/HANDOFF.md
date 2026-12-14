@@ -1,8 +1,17 @@
-# 交接与版本流程 · v0.1.0
+# 交接与版本流程 · v0.2.0
 
-日期：2026-12-14。作者认可化身方向，已授权动工。当前源码目录与设计文档同根。未初始化仓库、提交、推送、上传创意工坊，也未修改游戏目录或存档。
+日期：2026-12-14。已有本地 Git 仓库，分支 main 跟踪 origin/main。作者账号 yuyulu-c。作者自行提交，每版末尾提供命令，不自动提交或发布。正式 UI 暂缓。
 
-## 已完成与下一步
+## 本轮交接
+
+- 作者反馈：0.1.0 单人报名无明显问题。0.2.0 的双边试战与多人席位核对仍需实机验证，优先按 [实机清单](TESTING.md) 操作。
+- 选人期间的抽取结果在 StartRunLobby.GeneratePlayers 后按网络 ID 校验，利用生成的 Player 对象传到本局 RunState。多人 SetUpNewMultiplayer 仅记录身份与拟定倍率，不删角色、不改数值。正局从未启用试战时不修改存档开关。
+- 单人双席显式开启后，SetUpNewSingleplayer 只对匹配的新普通局将 shouldSave 置为 false。Hook.AfterSideTurnStart 的 Task 先等待原版准备完成，玩家侧再等试战结束。训练牌通过 PowerCmd 和 CreatureCmd 生效。程序集调用顺序显示此时已经 SetupPlayerTurn，但在部分充能球与自动效果前，最终时机须实测。故障时记录日志、结束意志阶段，不吞掉原版准备异常。
+- 每战独立牌堆和随机源。三种训练牌仅用于联调，不替代化身。单人控制两个身份，不能据此宣称联机观战可用。
+- 测试服 v0.115.0、SDK 9.0.203，7 组离线检查，270 条规则断言，7 个 Harmony 方法在离线进程验证。没有跑真实多人、Godot 战斗或读档验证。
+- P3 风险：NCharacterSelectScreen.StartNewMultiplayerRun 会从生成列表中取本机玩家，LocalContext.GetMe 也用 NetId 在运行和战斗集合查找玩家。RunManager.InitializeShared 建立多个依赖 RunState 的同步器。直接删除会导致本机玩家查找失败或准备人数不符。后续单独验证观战客户端的本机上下文、地图票、奖励、行动和同步屏障，再启用多人实体隔离。不能用隐藏普通角色替代。
+
+## v0.1.0 历史记录
 
 - P1：.NET 9 工程、Mod 清单和入口、独立构建输出。只挂接普通选人屏的打开、输入、关闭三处，不改玩家生成、准备、战斗、存档。游戏运行时不执行脚本，不附带游戏依赖。
 - P2 原型：单人 F8 模拟席位；多人 F8 预演走 INetGameService。房主权威抽取，客机只报自己的志愿。协议按版本、发送方与本轮编号校验；客户端等待房主快照。房间变化清空选择。所有人收到同版本响应之前，房主不能抽取。只限制本预演，不拦截原版开局。
@@ -37,12 +46,7 @@
 
 每个版本结束时一起交付：改动摘要、测试与缺口、需要纳入的文件、实际仓库对应的提交和推送命令、GitHub 核对步骤。只提供命令，由作者执行；另获明确授权才代为操作。GitHub 操作不等于 Steam 发布。后续还需双语 README、变更记录、开源许可选择、自动构建与两渠道发布流程。
 
-**首次发布**：在 GitHub 创建空仓库，不勾选 README、许可或 .gitignore。只在本项目源码根目录操作。以下两行只用于没有 Git 仓库且没有上级仓库的全新目录，先将 YOUR_ACCOUNT 改成自己的账号。如果已有仓库或 origin，跳过相应步骤。不要在游戏安装目录初始化。远端已存在历史时先比对，不强推。
-
-```powershell
-git init -b main
-git remote add origin https://github.com/YOUR_ACCOUNT/WillOfTheSpire.git
-```
+只在已有源码仓库操作，确认远端为自己的仓库。不要重复初始化或在游戏目录初始化。远端有新提交时先比对，不强推。
 
 **本版提交前检查**：
 
@@ -50,7 +54,7 @@ git remote add origin https://github.com/YOUR_ACCOUNT/WillOfTheSpire.git
 git status --short
 git branch --show-current
 git remote -v
-git add -- .gitignore Directory.Build.props README.md AGENTS.md CHANGELOG.md docs src tests
+git add -- Directory.Build.props README.md CHANGELOG.md docs/HANDOFF.md docs/TESTING.md src tests
 git diff --cached --stat
 git diff --cached --check
 git diff --cached
@@ -59,8 +63,10 @@ git diff --cached
 确认分支非空、远端归属正确、暂存区只有本次要发布的文件后，才执行：
 
 ```powershell
-git commit -m "feat: add v0.1.0 lobby role preview and chapter rules"
-git push -u origin HEAD
+git commit -m "feat: v0.2.0 单人双边试战与多人开局席位核对"
+git push origin main
+git tag -a v0.2.0 -m "尖塔意志 v0.2.0 单人双边试战测试版"
+git push origin v0.2.0
 git log -1 --oneline
 ```
 

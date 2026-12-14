@@ -42,6 +42,11 @@ internal static class GameChecks
     {
         var harmony = new Harmony("WillOfTheSpire.OfflineChecks");
         harmony.CreateClassProcessor(typeof(SelectHooks)).Patch();
+        harmony.CreateClassProcessor(typeof(RunHooks)).Patch();
+        var runHooks = harmony.GetPatchedMethods()
+            .Where(m => m.DeclaringType != typeof(NCharacterSelectScreen)).Select(m => m.Name).ToHashSet();
+        if (!runHooks.SetEquals(["GeneratePlayers", "SetUpNewSingleplayer", "SetUpNewMultiplayer", "AfterSideTurnStart"]))
+            throw new Exception("Unexpected run hooks");
         var names = harmony.GetPatchedMethods().Where(m => m.DeclaringType == typeof(NCharacterSelectScreen))
             .Select(m => m.Name).ToHashSet();
         if (!names.SetEquals(["OnSubmenuOpened","_Input","OnSubmenuClosed"]))

@@ -6,6 +6,9 @@ using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using WillOfTheSpire.Lobby;
+using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
+using MegaCrit.Sts2.Core.Entities.Players;
+using WillOfTheSpire.Rules;
 
 namespace WillOfTheSpire;
 
@@ -16,7 +19,8 @@ public static class Entry
     {
         var harmony = new Harmony("WillOfTheSpire");
         harmony.CreateClassProcessor(typeof(SelectHooks)).Patch();
-        Log.Info($"[WillOfTheSpire] 0.1.0 / {ModHelper.GetGameVersion()} / F8: lobby preview");
+        harmony.CreateClassProcessor(typeof(RunHooks)).Patch();
+        Log.Info($"[WillOfTheSpire] 0.2.0 / {ModHelper.GetGameVersion()} / F8: lobby preview");
     }
 }
 
@@ -24,6 +28,9 @@ public static class Entry
 internal static class SelectHooks
 {
     private static Preview? active;
+
+    internal static RunSeats? Capture(StartRunLobby lobby, List<Player> players) =>
+        active?.Capture(lobby, players);
 
     [HarmonyPostfix, HarmonyPatch(nameof(NCharacterSelectScreen.OnSubmenuOpened))]
     private static void Open(NCharacterSelectScreen __instance)

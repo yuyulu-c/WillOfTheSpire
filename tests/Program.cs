@@ -37,6 +37,8 @@ internal static class Checks
             ("Roster and volunteer rules", Roles),
             ("Real packets and simulated host/client exchange", Network),
             ("Avatar eligibility and deck transfer", Decks),
+            ("New run roster binding", Seating),
+            ("Boss turns and combat piles", Turns),
             ("Harmony targets", GameChecks.Hooks)
         };
         foreach (var item in cases)
@@ -144,6 +146,64 @@ internal static class Checks
         host.Start(DraftMode.Off,[h,c]);
         Pump();
         Assert(clients[0].Mode == DraftMode.Off && !host.CanDraw, "off");
+    }
+
+    private static void Seating()
+    {
+        Seat[] seats = [new(0,true), new(42,true)];
+        var host = RunSeats.Bind(0,seats,[42,0],0,false);
+        Assert(host is { IsWill: true, IsSoloDrill: false } &&
+            host.Roster.Climbers.SequenceEqual(new ulong[] {42}), "host may be Will");
+        var peer = RunSeats.Bind(0,seats,[0,42],42,false);
+        Assert(peer is { IsWill: false, IsSoloDrill: false } && peer.Roster.HealthPercent == 100,
+            "client retains correct role");
+        Assert(RunSeats.Bind(42,seats,[42,0],42,false) is { IsWill: true }, "client Will");
+        Assert(RunSeats.Bind(null,seats,[42,0],0,false) is null, "draft not drawn");
+        Assert(RunSeats.Bind(0,seats,[42,0,50],0,false) is null, "late join");
+        Assert(RunSeats.Bind(0,seats,[43,0],0,false) is null, "seat replaced");
+        Assert(RunSeats.Bind(0,seats,[42,0],88,false) is null, "no local player");
+        Assert(RunSeats.Bind(0,seats,[42,0],0,true) is null, "never drill with two players");
+        Assert(RunSeats.Bind(0,seats,[123],123,true) is {IsSoloDrill:true}, "independent test seats");
+        Assert(RunSeats.Bind(0,[new(0,true),new(42,false)],[0,42],0,false) is null, "wrong build");
+    }
+
+    private static void Turns()
+    {
+        var deck = new TurnDeck(new Random(31));
+        int prepareCount = 0;
+        bool boosted = false;
+        for (int round = 1; round <= 6; ++round)
+        {
+            Assert(deck.Begin() && !deck.Begin() && deck.Round == round, "prevent overlapping turns");
+            Assert(deck.Energy == (boosted ? 5 : 3) && deck.Hand.Count == 5, "energy and refill");
+            boosted = false;
+            int targetCard = deck.Hand.ToList().FindIndex(c => c != DrillCard.Prepare);
+            int before = deck.Energy;
+            Assert(!deck.TryPlay(targetCard,false,out _) && deck.Energy == before && deck.Hand.Count == 5,
+                "invalid target is free");
+            Assert(!deck.TryPlay(-1,true,out _) && !deck.TryPlay(5,true,out _), "invalid hand index");
+            int prep = deck.Hand.ToList().IndexOf(DrillCard.Prepare);
+            if (prep >= 0)
+            {
+                Assert(deck.TryPlay(prep,false,out var card) && card == DrillCard.Prepare, "no target needed");
+                prepareCount++;
+                boosted = true;
+            }
+            while (deck.Energy > 0)
+                Assert(deck.TryPlay(0,true,out _), "legal play");
+            Assert(!deck.TryPlay(0,true,out _), "no overdraft");
+            deck.End();
+            Assert(deck.DrawCount + deck.DiscardCount + deck.ExhaustCount == 11, "pile conservation");
+        }
+        Assert(prepareCount == 1 && deck.ExhaustCount == 1, "exhaust persists through reshuffles");
+        deck = new TurnDeck(new Random(31));
+        deck.Begin();
+        deck.Tick(59.5);
+        Assert(deck.Active && deck.ExhaustCount == 0 && deck.Remaining == 0.5, "new fight");
+        deck.Tick(0.5);
+        Assert(!deck.Active && deck.Hand.Count == 0 && !deck.TryPlay(0,true,out _), "timeout");
+        deck.End();
+        Assert(deck.DiscardCount == 5, "late close is idempotent");
     }
 
     private static void Decks()
