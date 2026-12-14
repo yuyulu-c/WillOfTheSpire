@@ -5,6 +5,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using WillOfTheSpire;
 using WillOfTheSpire.Lobby;
+using WillOfTheSpire.Duel;
 
 internal static class GameChecks
 {
@@ -38,6 +39,25 @@ internal static class GameChecks
         return result;
     }
 
+    public static DuelMessage RoundTrip(DuelMessage value)
+    {
+        var writer = new PacketWriter();
+        value.Serialize(writer);
+        var reader = new PacketReader();
+        reader.Reset(writer.Buffer);
+        var result = new DuelMessage();
+        result.Deserialize(reader);
+        if (reader.BitPosition != writer.BitPosition || value.Step != result.Step ||
+            value.Kind != result.Kind || value.Slot != result.Slot || value.Target != result.Target ||
+            value.Form != result.Form || value.Pressure != result.Pressure ||
+            value.Attacks != result.Attacks || value.Skills != result.Skills || value.Playable != result.Playable ||
+            value.Round != result.Round || value.Seconds != result.Seconds || value.Energy != result.Energy ||
+            !(value.Enemies ?? []).SequenceEqual(result.Enemies ?? []) ||
+            !(value.Hand ?? []).SequenceEqual(result.Hand ?? []))
+            throw new Exception("Duel packet mismatch");
+        return result;
+    }
+
     public static void Hooks()
     {
         var harmony = new Harmony("WillOfTheSpire.OfflineChecks");
@@ -51,5 +71,10 @@ internal static class GameChecks
             .Select(m => m.Name).ToHashSet();
         if (!names.SetEquals(["OnSubmenuOpened","_Input","OnSubmenuClosed"]))
             throw new Exception("Unexpected hooks");
+        harmony.CreateClassProcessor(typeof(DuelHooks)).Patch();
+        var targets = harmony.GetPatchedMethods().Select(m => m.DeclaringType?.Name + "." + m.Name).ToHashSet();
+        if (!targets.IsSupersetOf(["NCharacterSelectScreen.BeginRun", "NGame.StartNewMultiplayerRun",
+            "NRun._Process", "StartRunLobby.CleanUp", "RunManager.CleanUp"]))
+            throw new Exception("Missing duel hooks");
     }
 }

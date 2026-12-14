@@ -8,6 +8,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Runs;
 using WillOfTheSpire.Rules;
+using WillOfTheSpire.Duel;
 
 namespace WillOfTheSpire;
 
@@ -30,13 +31,14 @@ internal static class RunHooks
     [HarmonyPrefix, HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpNewSingleplayer))]
     private static void BeginSolo(RunState state, ref bool shouldSave)
     {
+        DuelHooks.Attach(state);
         if (state.Players.Count != 1 || !Pending.TryGetValue(state.Players[0], out var seats) ||
             !seats.IsSoloDrill || state.GameMode != GameMode.Standard || state.IsCustomGame) return;
 
         Pending.Remove(state.Players[0]);
         Sessions.AddOrUpdate(state, seats);
         shouldSave = false;
-        Log.Info("[WillOfTheSpire] Solo drill active. Run saving disabled for this session.");
+        Log.Info($"[WillOfTheSpire] Solo drill: {seats.Practice}. Run saving disabled for this session.");
     }
 
     [HarmonyPostfix, HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpNewMultiplayer))]
@@ -62,22 +64,34 @@ internal static class RunHooks
     [HarmonyPostfix, HarmonyPatch(typeof(Hook), nameof(Hook.AfterSideTurnStart))]
     private static void AfterPreparation(ICombatState combatState, CombatSide side, ref Task __result)
     {
-        if (side != CombatSide.Player || combatState.RunState is not RunState run ||
-            !Sessions.TryGetValue(run, out var seats) || !seats.IsSoloDrill ||
-            RunManager.Instance.NetService.Type != NetGameType.Singleplayer) return;
-        __result = TakeTurn(__result, combatState);
+        if (side != CombatSide.Player || combatState.RunState is not RunState run) return;
+        var duel = DuelHooks.ForRun(run);
+        Sessions.TryGetValue(run, out var seats);
+        if (duel is null && seats is not { IsSoloDrill: true }) return;
+        if (RunManager.Instance.NetService.Type != NetGameType.Singleplayer) return;
+        __result = TakeTurn(__result, combatState, duel, seats);
     }
 
-    private static async Task TakeTurn(Task preparation, ICombatState combat)
+    private static async Task TakeTurn(Task preparation, ICombatState combat, DuelSession? duel, RunSeats? seats)
     {
         await preparation;
         try
         {
             if (CombatManager.Instance.IsOverOrEnding || !combat.Enemies.Any(e => e.IsHittable)) return;
-            var deck = Decks.GetValue(combat, _ => new TurnDeck(new Random()));
+            var deck = Decks.GetValue(combat, _ => new TurnDeck(new Random(), seats?.Form));
             if (!deck.Begin()) return;
-            try { await TrainingTurn.Play(combat, deck); }
-            finally { deck.End(); }
+            try
+            {
+                if (duel is null && seats is { IsSoloDrill: true, Practice: not DrillMode.Direct })
+                    await TrainingTurn.Loopback(combat, deck, seats.Roster.Will);
+                else
+                    await TrainingTurn.Play(combat, deck, duel);
+            }
+            finally
+            {
+                deck.End();
+                duel?.Exchange?.End();
+            }
         }
         catch (Exception error)
         {

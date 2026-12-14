@@ -1,10 +1,24 @@
-# 交接与版本流程 · v0.2.0
+# 交接与版本流程 · v0.4.0
 
 日期：2026-12-14。已有本地 Git 仓库，分支 main 跟踪 origin/main。作者账号 yuyulu-c。作者自行提交，每版末尾提供命令，不自动提交或发布。正式 UI 暂缓。
 
 ## 本轮交接
 
-- 作者反馈：0.1.0 单人报名无明显问题。0.2.0 的双边试战与多人席位核对仍需实机验证，优先按 [实机清单](TESTING.md) 操作。
+- 作者反馈现有单人测试无问题，因机器数量限制暂无法双机测试。后续优先让单台机器能验证玩法，不把 Steam 双机标成已通过。0.3.0 的本地源码在开始本版时尚未提交，以下命令按合并提交一版准备。
+- 普通单人 F8 模拟两席抽取后可从原双边试战、单机双端训练和三种化身中选择。RunSeats.Practice 绑定本次新局。模式默认 Direct，只有选择 Loopback 或化身时才由 TrainingTurn.Loopback 打开同一个 WillConsole。LoopbackLink 用游戏 PacketWriter/PacketReader 往返，两边不共享手牌实例，TurnExchange 校验步骤、牌位、目标和可用标记。没有建立 Steam 连接。
+- TurnDeck 为三套练习牌提供规则，CardEffect 负责交给真实游戏指令结算。仪式兽、主母、瀑布巨人的初始遗物效果先在规则层实现，未注册为原版可拾取遗物。练习预设整局固定，不替代正式按区域排除关底和跨章继承。双人联机仍用训练牌组。协议版本已更新，不混装新旧版。
+- 离线验证：10 组、365 条规则断言，包含 4 副牌各 30 轮的往返模拟。未启动游戏。重点实测临力与禁挡持续到哪一阶段、浅眠的 8 张手牌、0 能量下泄压以及关窗后控制权。详见 [单机清单](TESTING.md)。
+- 之后可先做战斗奖励与长期牌组、区域化身选择及继承，或补齐另外三种第一章化身。双机验证仍保留。预发布文案 [v0.4.0](RELEASE-v0.4.0.md)，建议实机试过再按预发布方式提供。
+
+## v0.3.0 历史记录
+
+- 作者反馈：0.1.0 单人报名无明显问题，0.2.0 单人双边试战已正常操作。v0.2.0 已有本地标签，未代发 Release。文案见 [预发布稿](RELEASE-v0.2.0.md)。
+- 0.3.0 是双人联机技术验证版。仅普通双人房、身份已定、两端都确认才启用。多人房数量变化重置投票。仅在试战时改变开局；未启用时保留原有只读核对与单人测试。
+- 技术路线：意志端拦截 BeginRun，保留选人屏处理原连接；爬塔端保留选人过场，转到不存档的 StartNewSingleplayerRun，使用单人本机 ID 创建唯一爬塔者。NRun._Process 继续处理原双人网络连接。以实际 RunState 引用绑定战斗。只发意志手牌与怪物公开数据；意志每一步只提交牌位和目标，实际费用、效果、倒计时由爬塔端结算。
+- 局限：并非完整观战或原版多人引擎下去除指定实体。只验证单爬塔者；三、四人、AI、续连、完整地图、化身与成长尚未接入此路径。掉线暂时跳过，不承诺断线恢复。
+- 8 组离线检查，304 条规则断言，12 个 Harmony 目标方法。真实 Steam 双机未测。下一步先按 [双机清单](TESTING.md) 互换房主试战，重点看开局切换、房间清理时网络是否仍可用、意志收到的第一帧、掉线交接。未验证前勿扩大到三、四人。
+
+## v0.2.0 历史记录
 - 选人期间的抽取结果在 StartRunLobby.GeneratePlayers 后按网络 ID 校验，利用生成的 Player 对象传到本局 RunState。多人 SetUpNewMultiplayer 仅记录身份与拟定倍率，不删角色、不改数值。正局从未启用试战时不修改存档开关。
 - 单人双席显式开启后，SetUpNewSingleplayer 只对匹配的新普通局将 shouldSave 置为 false。Hook.AfterSideTurnStart 的 Task 先等待原版准备完成，玩家侧再等试战结束。训练牌通过 PowerCmd 和 CreatureCmd 生效。程序集调用顺序显示此时已经 SetupPlayerTurn，但在部分充能球与自动效果前，最终时机须实测。故障时记录日志、结束意志阶段，不吞掉原版准备异常。
 - 每战独立牌堆和随机源。三种训练牌仅用于联调，不替代化身。单人控制两个身份，不能据此宣称联机观战可用。
@@ -54,7 +68,7 @@
 git status --short
 git branch --show-current
 git remote -v
-git add -- Directory.Build.props README.md CHANGELOG.md docs/HANDOFF.md docs/TESTING.md src tests
+git add -- Directory.Build.props README.md CHANGELOG.md docs/HANDOFF.md docs/TESTING.md docs/RELEASE-v0.2.0.md docs/RELEASE-v0.4.0.md src tests
 git diff --cached --stat
 git diff --cached --check
 git diff --cached
@@ -63,10 +77,10 @@ git diff --cached
 确认分支非空、远端归属正确、暂存区只有本次要发布的文件后，才执行：
 
 ```powershell
-git commit -m "feat: v0.2.0 单人双边试战与多人开局席位核对"
+git commit -m "feat: v0.4.0 双人试战、单机双端模拟与三套化身练习"
 git push origin main
-git tag -a v0.2.0 -m "尖塔意志 v0.2.0 单人双边试战测试版"
-git push origin v0.2.0
+git tag -a v0.4.0 -m "尖塔意志 v0.4.0 单机双端模拟与化身练习"
+git push origin v0.4.0
 git log -1 --oneline
 ```
 

@@ -17,12 +17,30 @@ internal sealed class Room(ulong local, ulong host, Action<DraftMessage> send)
     public IReadOnlyList<Seat> Seats => state.Seats ?? [];
     public ulong? Winner => state.Winner;
     public ulong Local => local;
+    private byte approvals;
+    private int Bit(ulong id) => Seats.Count == 2 && Seats[0].Id == id ? 1 :
+        Seats.Count == 2 && Seats[1].Id == id ? 2 : 0;
+    public bool Approved => (state.Consents & Bit(local)) != 0;
+    public bool DuelReady => state.Consents == 3 && Winner.HasValue && IsCompatible &&
+        Seats.Count == 2 && Seats.All(s => s.Compatible);
     public event Action? Changed;
+
+    public void Consent()
+    {
+        if (Approved || !IsCompatible || Seats.Count != 2 || !Winner.HasValue) return;
+        var request = new DraftMessage
+        {
+            Kind = PacketKind.Consent, Version = DraftMessage.Build, Revision = Revision
+        };
+        if (IsHost) Handle(request, local);
+        else send(request);
+    }
 
     public void Start(DraftMode mode, IEnumerable<ulong> members)
     {
         if (!IsHost) return;
         draft.Reset(mode, members);
+        approvals = 0;
         Publish();
     }
 
@@ -54,7 +72,14 @@ internal sealed class Room(ulong local, ulong host, Action<DraftMessage> send)
     {
         if (IsHost)
         {
-            if (message.Kind == PacketKind.Query && Mode != DraftMode.Off &&
+            if (message.Kind == PacketKind.Consent && message.Version == DraftMessage.Build &&
+                message.Revision == Revision && Winner.HasValue && Bit(sender) != 0 &&
+                (approvals & Bit(sender)) == 0)
+            {
+                approvals |= (byte)Bit(sender);
+                Publish();
+            }
+            else if (message.Kind == PacketKind.Query && Mode != DraftMode.Off &&
                 Seats.Any(s => s.Id == sender))
                 Publish();
             else if (message.Kind == PacketKind.Acknowledge &&
@@ -82,6 +107,7 @@ internal sealed class Room(ulong local, ulong host, Action<DraftMessage> send)
     private void Publish()
     {
         state = DraftMessage.Snapshot(draft);
+        state.Consents = approvals;
         Changed?.Invoke();
         send(state);
     }

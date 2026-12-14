@@ -23,7 +23,16 @@ internal sealed class Preview : IDisposable
     private Button reset = null!;
     private Button[] bots = [];
     private Button? drill;
+    private OptionButton? practice;
+    private Button? duel;
     private uint? armedRevision;
+
+    internal RunSeats? Pair(StartRunLobby lobby)
+    {
+        if (disposed || link is null || !room.DuelReady || !ReferenceEquals(lobby, Screen.Lobby) ||
+            lobby.GameMode != GameMode.Standard || lobby.IsCustom) return null;
+        return RunSeats.Bind(room.Winner, room.Seats, link.Members(), room.Local, false);
+    }
 
     internal RunSeats? Capture(StartRunLobby lobby, List<Player> players)
     {
@@ -32,8 +41,10 @@ internal sealed class Preview : IDisposable
         bool solo = link is null;
         if (solo && (armedRevision != room.Revision || lobby.NetService.Type != NetGameType.Singleplayer ||
             lobby.GameMode != GameMode.Standard || lobby.IsCustom)) return null;
-        return RunSeats.Bind(room.Winner, room.Seats, players.Select(p => p.NetId),
+        var seats = RunSeats.Bind(room.Winner, room.Seats, players.Select(p => p.NetId),
             lobby.NetService.NetId, solo);
+        if (!solo || seats is null || practice is null) return seats;
+        return seats with { Practice = (DrillMode)practice.GetSelectedId() };
     }
 
     public Preview(NCharacterSelectScreen screen, LobbyLink? link)
@@ -69,7 +80,7 @@ internal sealed class Preview : IDisposable
         content.AddThemeConstantOverride("separation", 12);
         content.AddChild(new Label { Text = link is null
             ? T("单机模拟 · 双边试战仅支持双席位普通新局", "Solo drill | Two seats, new standard runs only")
-            : T("多人房间 · 仅预演身份，开局仍为原版规则", "Multiplayer preview | The run still uses vanilla rules") });
+            : T("多人 · 仅双人普通局可双方确认试战", "Multiplayer | Duel requires both players to opt in") });
         status = new Label { CustomMinimumSize = new Vector2(460, 152) };
         content.AddChild(status);
 
@@ -83,6 +94,8 @@ internal sealed class Preview : IDisposable
         draw = Add(actions, T("抽取", "Draw"), room.Draw);
         reset = Add(actions, T("重置", "Reset"), () => Start(DraftMode.Off));
         if (!room.IsHost) Add(actions, T("刷新", "Refresh"), room.Refresh);
+        if (link is not null)
+            duel = Add(Row(content), "", room.Consent);
 
         if (link is null)
         {
@@ -100,6 +113,14 @@ internal sealed class Preview : IDisposable
                 var seat = room.Seats[n - 1];
                 Reply(seat.Id, !seat.Volunteer);
             })).ToArray();
+            practice = new OptionButton();
+            practice.AddItem(T("原双边试战 · 训练牌组", "Direct | Training"), (int)DrillMode.Direct);
+            practice.AddItem(T("单机双端模拟 · 训练牌组", "Loopback | Training"), (int)DrillMode.Loopback);
+            practice.AddItem(T("单机双端模拟 · 仪式兽（连击）", "Loopback | Ceremonial Beast"), (int)DrillMode.Beast);
+            practice.AddItem(T("单机双端模拟 · 乐加维林主母（浅眠）", "Loopback | Lagavulin Matriarch"), (int)DrillMode.Matriarch);
+            practice.AddItem(T("单机双端模拟 · 瀑布巨人（压力）", "Loopback | Waterfall Giant"), (int)DrillMode.Giant);
+            practice.Select(0);
+            content.AddChild(practice);
             drill = Add(Row(content), "", () =>
             {
                 armedRevision = armedRevision == room.Revision ? null : room.Revision;
@@ -145,11 +166,23 @@ internal sealed class Preview : IDisposable
         {
             drill.Visible = room.Winner.HasValue && room.Seats.Count == 2 &&
                 Screen.Lobby is { GameMode: GameMode.Standard, IsCustom: false };
+            practice!.Visible = drill.Visible;
+            practice.Disabled = armedRevision == room.Revision;
             drill.Text = armedRevision == room.Revision
                 ? T("已启用双边试战（不存档）· 点击取消", "Drill enabled (no save) | Cancel")
                 : T("启用双边试战（本局不存档）", "Enable solo drill (no run save)");
         }
         bool enabled = room.Mode != DraftMode.Off && room.IsCompatible;
+        if (duel is not null)
+        {
+            duel.Visible = enabled && room.Winner.HasValue && room.Seats.Count == 2 &&
+                Screen.Lobby is { GameMode: GameMode.Standard, IsCustom: false };
+            duel.Disabled = room.Approved;
+            duel.Text = room.DuelReady
+                ? T("双人试战已确认 · 关闭后正常准备（不存档）", "Duel confirmed | Close and ready up (no save)")
+                : room.Approved ? T("等待对方确认", "Waiting for partner")
+                : T("同意双人试战（本局不存档）", "Accept duet drill (no save)");
+        }
         bool open = enabled && room.Winner is null;
         bool signup = open && room.Mode == DraftMode.Volunteer;
         volunteer.Visible = signup;

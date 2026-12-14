@@ -9,6 +9,7 @@ using WillOfTheSpire.Lobby;
 using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Entities.Players;
 using WillOfTheSpire.Rules;
+using WillOfTheSpire.Duel;
 
 namespace WillOfTheSpire;
 
@@ -20,7 +21,8 @@ public static class Entry
         var harmony = new Harmony("WillOfTheSpire");
         harmony.CreateClassProcessor(typeof(SelectHooks)).Patch();
         harmony.CreateClassProcessor(typeof(RunHooks)).Patch();
-        Log.Info($"[WillOfTheSpire] 0.2.0 / {ModHelper.GetGameVersion()} / F8: lobby preview");
+        harmony.CreateClassProcessor(typeof(DuelHooks)).Patch();
+        Log.Info($"[WillOfTheSpire] 0.4.0 / {ModHelper.GetGameVersion()} / F8: lobby preview");
     }
 }
 
@@ -28,6 +30,8 @@ public static class Entry
 internal static class SelectHooks
 {
     private static Preview? active;
+
+    internal static RunSeats? Pair(StartRunLobby lobby) => active?.Pair(lobby);
 
     internal static RunSeats? Capture(StartRunLobby lobby, List<Player> players) =>
         active?.Capture(lobby, players);
@@ -42,6 +46,9 @@ internal static class SelectHooks
             if (lobby?.NetService.Type is NetGameType.Host or NetGameType.Client)
             {
                 var id = MessageTypes.TypeToId<DraftMessage>();
+                var duel = MessageTypes.TypeToId<DuelMessage>();
+                if (!MessageTypes.TryGetMessageType(duel, out var wire) || wire != typeof(DuelMessage))
+                    throw new InvalidOperationException("Duel message is not registered.");
                 if (!MessageTypes.TryGetMessageType(id, out var type) || type != typeof(DraftMessage))
                     throw new InvalidOperationException("Lobby message is not registered.");
                 active = new Preview(__instance, new LobbyLink(lobby));
@@ -60,12 +67,16 @@ internal static class SelectHooks
     {
         if (__0 is InputEventKey { Keycode: Key.F8, Pressed: true, Echo: false }
             && __instance.IsVisibleInTree() && active?.Screen == __instance)
-            active.Show();
+        {
+            if (DuelHooks.Console is { } console) console.Show();
+            else active.Show();
+        }
     }
 
     [HarmonyPrefix, HarmonyPatch(nameof(NCharacterSelectScreen.OnSubmenuClosed))]
     private static void Close()
     {
+        DuelHooks.LeaveSelection();
         active?.Dispose();
         active = null;
     }

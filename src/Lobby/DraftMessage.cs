@@ -5,12 +5,13 @@ using WillOfTheSpire.Rules;
 
 namespace WillOfTheSpire.Lobby;
 
-public enum PacketKind : byte { Query, Acknowledge, Reply, Snapshot }
+public enum PacketKind : byte { Query, Acknowledge, Reply, Snapshot, Consent }
 
 public struct DraftMessage : INetMessage
 {
     // Keep the handshake layout stable and bump this tag with the manifest.
-    public const uint Build = 0x000200;
+    public const uint Build = 0x000400;
+    public byte Consents;
     public uint Version;
     public PacketKind Kind;
     public uint Revision;
@@ -48,6 +49,7 @@ public struct DraftMessage : INetMessage
             writer.WriteBool(s.Compatible);
             writer.WriteBool(s.Volunteer);
         }
+        if (Version >= 0x000300) writer.WriteByte(Consents);
     }
 
     public void Deserialize(PacketReader reader)
@@ -65,5 +67,6 @@ public struct DraftMessage : INetMessage
         Seats = new Seat[count];
         for (int i = 0; i < count; ++i)
             Seats[i] = new Seat(reader.ReadULong(), reader.ReadBool(), reader.ReadBool());
+        Consents = Version >= 0x000300 ? reader.ReadByte() : (byte)0;
     }
 }

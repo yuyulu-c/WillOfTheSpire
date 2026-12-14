@@ -1,8 +1,19 @@
 namespace WillOfTheSpire.Rules;
 
+internal enum DrillMode { Direct, Loopback, Beast, Matriarch, Giant }
+
 // Validate the final roster again after generation. Character selection order is not identity.
 internal sealed record RunSeats(Roster Roster, bool IsWill, bool IsSoloDrill)
 {
+    public DrillMode Practice { get; init; }
+    public Avatar? Form => Practice switch
+    {
+        DrillMode.Beast => Avatar.CeremonialBeast,
+        DrillMode.Matriarch => Avatar.LagavulinMatriarch,
+        DrillMode.Giant => Avatar.WaterfallGiant,
+        _ => null
+    };
+
     internal static RunSeats? Bind(ulong? winner, IReadOnlyList<Seat> seats,
         IEnumerable<ulong> generated, ulong local, bool solo)
     {

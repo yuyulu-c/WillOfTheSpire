@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using WillOfTheSpire.Lobby;
 using WillOfTheSpire.Rules;
+using WillOfTheSpire.Duel;
 
 // Only the local test executable resolves game DLLs. None are copied to the mod.
 var dir = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>()
@@ -13,7 +14,7 @@ AssemblyLoadContext.Default.Resolving += (ctx, name) =>
 };
 Checks.Run();
 
-internal static class Checks
+internal static partial class Checks
 {
     private static int passed;
     private static void Assert(bool ok, string scenario)
@@ -39,6 +40,9 @@ internal static class Checks
             ("Avatar eligibility and deck transfer", Decks),
             ("New run roster binding", Seating),
             ("Boss turns and combat piles", Turns),
+            ("Two-party duel consent and turn exchange", Duel),
+            ("Avatar cards, relics and turn boundaries", AvatarRules),
+            ("In-process duel transport with native game packets", Loopback),
             ("Harmony targets", GameChecks.Hooks)
         };
         foreach (var item in cases)
@@ -146,6 +150,79 @@ internal static class Checks
         host.Start(DraftMode.Off,[h,c]);
         Pump();
         Assert(clients[0].Mode == DraftMode.Off && !host.CanDraw, "off");
+    }
+
+    private static void Duel()
+    {
+        const ulong h = 0, c = 76561199000000001;
+        foreach (var will in new[] {h, c})
+        {
+            var events = new Queue<(ulong Sender, DraftMessage Message)>();
+            var host = new Room(h, h, m => events.Enqueue((h,GameChecks.RoundTrip(m))));
+            var client = new Room(c, h, m => events.Enqueue((c,GameChecks.RoundTrip(m))));
+            void Flush()
+            {
+                int budget = 40;
+                while (events.TryDequeue(out var item))
+                {
+                    if (--budget < 0) throw new Exception("Duel handshake loop");
+                    (item.Sender == h ? client : host).Handle(item.Message,item.Sender);
+                }
+            }
+            host.Start(DraftMode.Volunteer, [h,c]);
+            Flush();
+            (will == h ? host : client).Volunteer(true);
+            Flush();
+            host.Draw();
+            Flush();
+            Assert(!host.DuelReady && !client.DuelReady && host.Winner == will, "opt-in only");
+            host.Consent();
+            Flush();
+            Assert(!host.DuelReady && !client.DuelReady && host.Approved && !client.Approved,
+                "one-sided opt-in");
+            var request = new DraftMessage { Kind = PacketKind.Consent, Revision = host.Revision,
+                Version = DraftMessage.Build };
+            host.Handle(request,1234);
+            request.Revision--;
+            host.Handle(request,c);
+            Assert(!host.DuelReady, "ignore outsider and stale consent");
+            client.Consent();
+            Flush();
+            Assert(host.DuelReady && client.DuelReady, "agreed");
+            var remote = will == h ? c : h;
+            Assert(RunSeats.Bind(host.Winner,host.Seats,[h,c],remote,false) is
+                { IsWill: false, Roster.Climbers.Count: 1 }, "climber has a one-person party");
+            Assert(RunSeats.Bind(client.Winner,client.Seats,[c,h],will,false) is
+                { IsWill: true }, "controller is not in party");
+
+            var deck = new TurnDeck(new Random(9));
+            deck.Begin();
+            DuelMessage view = default;
+            var wire = new TurnExchange(will, msg => view = GameChecks.RoundTrip(msg));
+            EnemyView[] enemies = [new("目标甲", 32, 2, -1, 1, 0), new("Target B", 20, 0, 1, 0, 2)];
+            wire.Offer(deck,enemies);
+            Assert(view.Hand!.Length == 5 && view.Enemies!.Length == 2 && view.Energy == 3,
+                "visible state");
+            var cmd = GameChecks.RoundTrip(new DuelMessage
+                { Kind = DuelKind.Play, Step = view.Step, Slot = 2, Target = 1 });
+            Assert(!wire.Receive(cmd,remote) && !wire.Receive(view,will), "role and command check");
+            Assert(!wire.Receive(cmd with { Slot = 5 },will) &&
+                !wire.Receive(cmd with { Target = 2 },will), "invalid selection");
+            Assert(wire.Receive(cmd,will) && !wire.Receive(cmd,will), "one action per step");
+            Assert(wire.Take() is { Slot: 2, Target: 1 } && !wire.Take().HasValue, "once only");
+            Assert(deck.TryPlay(cmd.Slot,true,out var card) && card == view.Hand[2], "consume actual card");
+            wire.Offer(deck,enemies);
+            Assert(view.Energy == 2 && !wire.Receive(cmd,will), "old selection ignored");
+            Assert(wire.Receive(GameChecks.RoundTrip(new DuelMessage
+                { Kind = DuelKind.Pass, Step = view.Step }),will), "pass");
+            wire.End();
+            Assert(!wire.Take().HasValue && view.Kind == DuelKind.Waiting, "expiry cancels queued action");
+            wire.End(true);
+            Assert(view.Kind == DuelKind.Finished, "end");
+            host.Start(DraftMode.Random,[h,c]);
+            Flush();
+            Assert(!host.DuelReady && !client.DuelReady && !client.Approved, "reset clears opt-in");
+        }
     }
 
     private static void Seating()
