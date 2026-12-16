@@ -3,119 +3,196 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
-using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.ValueProps;
 using WillOfTheSpire.Rules;
 using WillOfTheSpire.Duel;
 
 namespace WillOfTheSpire;
 
-// Temporary test controls. Await all commands before the game resumes its play phase.
+// Complete the Will decision, animations and game commands before releasing player control.
 internal static class TrainingTurn
 {
     private static bool Legal(Creature? target, ICombatState combat) =>
         target is { IsAlive: true, IsHittable: true } && combat.Enemies.Contains(target);
 
-    internal static string Describe(DrillCard card, bool zh) => card switch
-    {
-        DrillCard.Rage => zh ? "1 · 暴怒    力量 +1，易伤 +1" : "1 · Rage    +1 Strength, +1 Vulnerable",
-        DrillCard.Wall => zh ? "1 · 铁壁    格挡 +10，虚弱 +2" : "1 · Wall    +10 Block, +2 Weak",
-        DrillCard.Prepare => zh ? "1 · 蓄势待发    下轮能量 +2，消耗" : "1 · Prepare    +2 energy next round, Exhaust",
-        DrillCard.Stamp => zh ? "1 · 催踏    临时力量 +2，易伤 +1" : "1 · Stamp    +2 temp STR, +1 Vulnerable",
-        DrillCard.Brake => zh ? "1 · 收步    格挡 +7，虚弱 +1" : "1 · Brake    +7 Block, +1 Weak",
-        DrillCard.Charge => zh ? "1 · 冲线    临时力量 +3，清空并封锁本轮格挡，消耗" : "1 · Charge    +3 temp STR, clear and deny Block, Exhaust",
-        DrillCard.Awaken => zh ? "1 · 唤醒    临时力量 +3，易伤 +1" : "1 · Awaken    +3 temp STR, +1 Vulnerable",
-        DrillCard.Curl => zh ? "1 · 蜷伏    格挡 +8，虚弱 +1" : "1 · Curl    +8 Block, +1 Weak",
-        DrillCard.Dream => zh ? "0 · 蓄梦    消耗一张唤醒，下轮多抽 2 张，消耗" : "0 · Dream    Exhaust an Awaken, draw 2 extra next round, Exhaust",
-        DrillCard.Surge => zh ? "1 · 喷涌    临时力量 +1 加全部压力，易伤 +1，清空压力" : "1 · Surge    +1 temp STR plus all Pressure, +1 Vulnerable, vent",
-        DrillCard.Seal => zh ? "1 · 封阀    格挡 +6，虚弱 +1，压力 +1" : "1 · Seal    +6 Block, +1 Weak, +1 Pressure",
-        DrillCard.Vent => zh ? "0 · 紧急泄压    格挡 +4 加压力 ×3，清空压力，消耗" : "0 · Vent    +4 Block plus 3 per Pressure, vent, Exhaust",
-        _ => throw new ArgumentOutOfRangeException(nameof(card))
-    };
-
     private static EnemyView[] VisibleEnemies(Creature[] enemies) => enemies.Select(e =>
         new EnemyView(e.Name, e.CurrentHp, e.Block, e.GetPowerAmount<StrengthPower>(),
-            e.GetPowerAmount<WeakPower>(), e.GetPowerAmount<VulnerablePower>())).ToArray();
+            e.GetPowerAmount<WeakPower>(), e.GetPowerAmount<VulnerablePower>(), e.IsPrimaryEnemy,
+            ExpeditionBattle.Protected(e))
+        {
+            Intent = IntentView.From(NCombatRoom.Instance?.GetCreatureNode(e))
+        }).ToArray();
 
     private static bool Paused(SceneTree tree) =>
         CombatManager.Instance.IsPaused || RunManager.Instance.IsPaused || tree.Paused;
 
-    public static async Task Loopback(ICombatState combat, TurnDeck deck, ulong will)
+    // Each mode uses the same decisions and presentation. Loopback also crosses the wire codec.
+    private sealed class Channel : IDisposable
     {
-        var room = NCombatRoom.Instance;
-        if (room is null || !room.IsInsideTree())
-        {
-            Log.Warn("[WillOfTheSpire] Cannot open loopback: no active combat scene.");
-            return;
-        }
-        var manager = CombatManager.Instance;
-        var combatId = manager.CurrentCombatId;
-        bool Live() => GodotObject.IsInstanceValid(room) && room.IsInsideTree() &&
-            manager.CurrentCombatId == combatId && manager.IsInProgress && !manager.IsOverOrEnding &&
-            combat.CurrentSide == CombatSide.Player;
+        public TurnExchange Exchange { get; }
+        public WillConsole Panel { get; }
+        private readonly bool remote;
+        private readonly DuelSession? session;
+        private ulong? automaticSince;
+        private LinkPhase controller = LinkPhase.Live;
+        public bool Stopped => session is { Disposed: true };
+        public bool Suspended => session?.Suspended == true;
 
-        var tree = room.GetTree();
-        WillConsole? console = null;
-        var link = new LoopbackLink(will, frame => console!.Update(frame));
-        console = new WillConsole(room, link.Submit, local: true);
-        try
+        public void Clock(int remaining, bool paused)
         {
-            if (!Live() || !deck.HasPlay)
+            var phase = Suspended ? LinkPhase.Waiting : Exchange.Automatic ? LinkPhase.Delegated : LinkPhase.Live;
+            if (phase != controller)
             {
-                Log.Warn($"[WillOfTheSpire] Loopback unavailable: side={combat.CurrentSide}, inProgress={manager.IsInProgress}, hasPlay={deck.HasPlay}");
-                return;
+                controller = phase;
+                automaticSince = null;
+                Panel.ShowController(phase);
             }
-            while (Live() && deck.HasPlay)
-            {
-                // Keep this exact order until the next offer, even if a target dies.
-                var targets = combat.Enemies.Where(e => Legal(e, combat)).ToArray();
-                if (targets.Length == 0)
-                {
-                    Log.Info("[WillOfTheSpire] Loopback ended: no legal targets.");
-                    return;
-                }
-                link.Exchange.Offer(deck, VisibleEnemies(targets));
-                ulong last = Time.GetTicksMsec();
-                while (deck.Active)
-                {
-                    await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
-                    if (!Live()) return;
-                    ulong now = Time.GetTicksMsec();
-                    int oldSeconds = (int)Math.Ceiling(deck.Remaining);
-                    if (!Paused(tree)) deck.Tick((now - last) / 1000.0);
-                    last = now;
-                    if (!deck.Active) return;
-                    var next = link.Exchange.Take();
-                    if (next is { Kind: DuelKind.Pass }) return;
-                    if (!console.Visible)
-                    {
-                        Log.Warn("[WillOfTheSpire] Loopback panel not visible without a pass.");
-                        return;
-                    }
-                    int seconds = (int)Math.Ceiling(deck.Remaining);
-                    if (oldSeconds != seconds) console.Clock(seconds);
-                    if (next is not { } command) continue;
-                    var target = targets[command.Target];
-                    if (deck.TryResolve(command.Slot, Legal(target, combat), out _, out var effect) && effect != default)
-                        await Apply(combat, effect, target, Live);
-                    break;
-                }
-            }
+            Panel.Clock(remaining);
+            Exchange.Clock(remaining, paused, transmit: remote);
         }
-        finally
+
+        public DuelMessage? Take()
         {
-            try { link.Exchange.End(); }
-            finally { console.Close(); }
+            if (Exchange.Automatic && !Exchange.HasAccepted)
+            {
+                ulong now = Time.GetTicksMsec();
+                automaticSince ??= now;
+                if (now - automaticSince < 520) return null;
+                automaticSince = null;
+            }
+            return Exchange.Take();
+        }
+
+        public Channel(Control room, RunSeats? seats, DuelSession? duel,
+            Func<int, Rect2?>? hitbox = null, string? trail = null)
+        {
+            session = duel;
+            WillConsole? panel = null;
+            Action<DuelMessage> submit;
+            if (duel?.Exchange is { } exchange)
+            {
+                Exchange = exchange;
+                remote = true;
+                submit = _ => { };
+            }
+            else if (seats is { UsesLoopback: true })
+            {
+                var loop = new LoopbackLink(seats.Roster.Will, frame =>
+                {
+                    if (!seats.Automatic || frame.Public) panel!.Update(frame);
+                });
+                Exchange = loop.Exchange;
+                if (seats.Automatic) Exchange.TakeOver();
+                submit = loop.Submit;
+            }
+            else
+            {
+                ulong will = seats!.Roster.Will;
+                Exchange = new(will, frame => panel!.Update(frame));
+                submit = command => Exchange.Receive(command, will);
+            }
+            Panel = panel = new WillConsole(room, submit, hitbox is null ? null : (NCombatRoom)room, hitbox, trail,
+                observer: remote || seats?.Automatic == true);
+            if (remote) Exchange.Observed += Panel.Update;
+        }
+
+        public void Dispose()
+        {
+            if (remote) Exchange.Observed -= Panel.Update;
+            Panel.Close();
         }
     }
 
-    public static async Task Play(ICombatState combat, TurnDeck deck, DuelSession? duel)
+    // Choices use the same transport as combat, but only the Will receives the contents.
+    private static async Task<DuelMessage?> WaitForChoice(Channel channel, Control parent,
+        DuelMessage request, Func<bool> current)
     {
-        var exchange = duel?.Exchange;
+        var tree = parent.GetTree();
+        double left = request.Kind == DuelKind.Chest ? 30 : 60;
+        channel.Exchange.Choose(request);
+        ulong last = Time.GetTicksMsec();
+        while (left > 0 && channel.Panel.Visible && current() && !channel.Stopped)
+        {
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            ulong now = Time.GetTicksMsec();
+            bool paused = channel.Suspended || tree.Paused || RunManager.Instance.IsPaused;
+            if (!paused) left -= (now - last) / 1000.0;
+            last = now;
+            channel.Clock((int)Math.Ceiling(Math.Max(0, left)), paused);
+            if (paused || (left <= 0 && !channel.Exchange.HasAccepted) || !current() || channel.Stopped) continue;
+            if (channel.Take() is { } answer) return answer;
+        }
+        return null;
+    }
+
+    public static async Task ChapterStart(NRun parent, RunState state, WillRun run, RunSeats? seats, DuelSession? duel)
+    {
+        var act = state.Act;
+        var region = AvatarKit.RegionOf(act);
+        Avatar[] bosses = act.HasSecondBoss ? [AvatarKit.Boss(act.BossEncounter), AvatarKit.Boss(act.SecondBossEncounter)]
+            : [AvatarKit.Boss(act.BossEncounter)];
+        var options = Chapter.Candidates(region, bosses);
+        var map = NMapScreen.Instance;
+        bool restore = map?.IsTravelEnabled == true;
+        bool Current() => GodotObject.IsInstanceValid(parent) && NRun.Instance == parent && parent.IsInsideTree() &&
+            ReferenceEquals(act, state.Act);
+        using var channel = new Channel(parent, seats, duel);
+        map?.SetTravelEnabled(false);
+        try
+        {
+            if (duel is not null || seats?.Automatic == true) channel.Panel.WaitingForWill();
+            var chosen = options[0];
+            if (options.Count > 1)
+            {
+                var result = await WaitForChoice(channel, parent,
+                    new() { Kind = DuelKind.Avatars, Options = options.ToArray() }, Current);
+                if (!Current()) return;
+                chosen = options[result is { Kind: DuelKind.Pick } command ? command.Slot : run.NextRoll().Next(options.Count)];
+            }
+            byte limit = region switch { Region.Hive => 5, Region.Glory => 8, _ => 0 };
+            if (limit > 0)
+            {
+                await WaitForChoice(channel, parent, new()
+                {
+                    Kind = DuelKind.Carry, Draw = run.Deck.ToArray(), Limit = limit, Form = run.Form
+                }, Current);
+                if (!Current()) return;
+            }
+            run.Advance(region, bosses, chosen, limit > 0 ? channel.Exchange.Kept : []);
+        }
+        finally
+        {
+            if (GodotObject.IsInstanceValid(map) && Current()) map!.SetTravelEnabled(restore);
+            channel.Exchange.End();
+            if (duel is not null && Current()) channel.Exchange.Sync(run);
+        }
+    }
+
+    public static async Task<bool> Contest(Control parent, RunSeats? seats, DuelSession? duel,
+        string relic, int value, Func<bool> current)
+    {
+        using var channel = new Channel(parent, seats, duel);
+        if (duel is not null || seats?.Automatic == true) channel.Panel.AllowClimberVote();
+        try
+        {
+            var answer = await WaitForChoice(channel, parent, new()
+            {
+                Kind = DuelKind.Chest, Treasure = relic, Gain = value
+            }, current);
+            return current() && answer is { Kind: DuelKind.Pick };
+        }
+        finally { channel.Exchange.End(); }
+    }
+
+    public static async Task Play(ICombatState combat, TurnDeck deck, WillRun run, DuelSession? duel, RunSeats? seats)
+    {
         var room = NCombatRoom.Instance;
         if (room is null || !room.IsInsideTree()) return;
         var manager = CombatManager.Instance;
@@ -124,135 +201,216 @@ internal static class TrainingTurn
             manager.CurrentCombatId == combatId && manager.IsInProgress && !manager.IsOverOrEnding &&
             combat.CurrentSide == CombatSide.Player;
 
-        bool zh = LocManager.Instance.Language is "zhs" or "zht";
-        string T(string cn, string en) => zh ? cn : en;
         var tree = room.GetTree();
-        var dialog = new AcceptDialog
+        var expedition = run.RegionPlayed is not null ? ExpeditionBattle.Get(combat, deck) : null;
+        bool enlist = expedition is not null && run.Deck.Any(c => c.Base() == DrillCard.Enlist);
+        if (expedition is not null)
         {
-            Title = T("尖塔意志 · 试战", "Will of the Spire | Drill"),
-            Theme = room.Theme, Exclusive = true,
-            OkButtonText = exchange is null ? T("结束意志回合", "End Will turn") :
-                T("等待尖塔意志出牌", "Waiting for the Will")
-        };
-        room.AddChild(dialog);
+            await expedition.StartRound();
+            deck.SummonAllowed = enlist && expedition.CanSummon();
+        }
+        void RefreshField() => deck.RefreshField(combat.Enemies.Count(c => c.IsAlive),
+            combat.Encounter?.RoomType is null or RoomType.Boss);
+        Creature[] targets = [];
+        Rect2? Hitbox(int index) => index < targets.Length && Legal(targets[index], combat)
+            ? room.GetCreatureNode(targets[index])?.Hitbox?.GetGlobalRect() : null;
+        using var channel = new Channel(room, seats, duel, Hitbox, combat.Players.FirstOrDefault()?.Character.TrailPath);
+        var panel = channel.Panel;
+        var exchange = channel.Exchange;
+
+        async Task WaitForMotion(ulong duration)
+        {
+            ulong until = Time.GetTicksMsec() + duration;
+            while (Live() && Time.GetTicksMsec() < until)
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+
         try
         {
-            var content = new VBoxContainer();
-            dialog.AddChild(content);
-            var status = new Label { CustomMinimumSize = new Vector2(440, 32) };
-            var targets = new OptionButton();
-            content.AddChild(status);
-            content.AddChild(targets);
-            int pending = -1;
-            var buttons = Enumerable.Range(0, 5).Select(slot =>
+            if (expedition is not null && run.Reveal() is Avatar avatar)
             {
-                var button = new Button();
-                button.Pressed += () => { if (pending < 0) pending = slot; };
-                content.AddChild(button);
-                return button;
-            }).ToArray();
-
-            Creature[] enemies = [];
-            Creature? Selected() => targets.Selected >= 0 && targets.Selected < enemies.Length
-                ? enemies[targets.Selected] : null;
-
-            void Refresh()
-            {
-                var last = Selected();
-                enemies = combat.Enemies.Where(e => Legal(e, combat)).ToArray();
-                targets.Clear();
-                for (int i = 0; i < enemies.Length; ++i)
-                {
-                    var enemy = enemies[i];
-                    targets.AddItem($"{i + 1}. {enemy.Name}   HP {enemy.CurrentHp}   " +
-                        T("格挡 ", "Block ") + enemy.Block);
-                    if (enemy == last) targets.Select(i);
-                }
-                if (targets.Selected < 0 && enemies.Length > 0) targets.Select(0);
-                for (int i = 0; i < buttons.Length; ++i)
-                {
-                    buttons[i].Visible = i < deck.Hand.Count;
-                    if (i >= deck.Hand.Count) continue;
-                    buttons[i].Disabled = exchange != null || !deck.CanPlay(i, enemies.Length > 0);
-                    buttons[i].Text = Describe(deck.Hand[i], zh);
-                }
-                if (exchange is null || enemies.Length == 0) return;
-                dialog.GetOkButton().Disabled = true;
-                targets.Disabled = true;
-                exchange.Offer(deck, VisibleEnemies(enemies));
+                exchange.Reveal(avatar);
+                await WaitForMotion(1750);
             }
-
-            void Status()
+            bool lastAction = false;
+            while (Live() && !channel.Stopped && !lastAction)
             {
-                var time = (int)Math.Ceiling(deck.Remaining);
-                status.Text = T($"第 {deck.Round} 轮   能量 {deck.Energy}   抽牌 {deck.DrawCount}   弃牌 {deck.DiscardCount}   {time}s",
-                    $"Round {deck.Round}   Energy {deck.Energy}   Draw {deck.DrawCount}   Discard {deck.DiscardCount}   {time}s");
-            }
-
-            Refresh();
-            if (enemies.Length == 0) return;
-            Status();
-            dialog.PopupCentered();
-            ulong lastTick = Time.GetTicksMsec();
-            while (deck.Active && Live() && GodotObject.IsInstanceValid(dialog))
-            {
-                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
-                if (!Live() || !GodotObject.IsInstanceValid(dialog) || duel is { Connected: false }) break;
-                if (!dialog.Visible)
+                RefreshField();
+                // Bind target indices to the same creature instances until the next offer.
+                targets = combat.Enemies.Where(e => Legal(e, combat)).ToArray();
+                if (targets.Length == 0) break;
+                var field = VisibleEnemies(targets);
+                deck.RefreshTargets(field.Select(e => (e.Hp, e.Primary, e.Protected)));
+                if (!deck.HasPlay && run.Potions.Count == 0) break;
+                var player = combat.Players[0];
+                var body = player.Creature;
+                exchange.Offer(deck, field, run, new(body.CurrentHp, body.MaxHp, body.Block,
+                    player.PlayerCombatState?.Energy ?? 0));
+                if (deck.Round == 1 && deck.Attacks + deck.Skills == 0)
+                    Log.Info($"[WillOfTheSpire] Native hand: {deck.Hand.Count} cards, {targets.Length} targets.");
+                ulong last = Time.GetTicksMsec();
+                while (deck.Active)
                 {
-                    if (exchange is null) break;
-                    dialog.PopupCentered();
+                    await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                    if (!Live() || !panel.Visible || channel.Stopped) return;
+                    ulong now = Time.GetTicksMsec();
+                    bool paused = channel.Suspended || Paused(tree);
+                    if (!paused && !panel.Dealing)
+                    {
+                        // A valid click can be queued just before the next frame reaches zero.
+                        // Finish that action once, without issuing a new turn afterward.
+                        double elapsed = (now - last) / 1000.0;
+                        lastAction = exchange.HasAccepted && elapsed >= deck.Remaining;
+                        if (!lastAction) deck.Tick(elapsed);
+                    }
+                    last = now;
+                    if (!deck.Active) return;
+                    int seconds = (int)Math.Ceiling(deck.Remaining);
+                    channel.Clock(seconds, paused);
+                    if (paused || panel.Dealing || channel.Take() is not { } command) continue;
+                    if (command.Kind == DuelKind.Pass) return;
+                    if (command.Kind == DuelKind.Keep)
+                    {
+                        deck.Keep(command.Slot);
+                        break;
+                    }
+                    var target = targets[command.Target];
+                    if (command.Kind == DuelKind.Drink)
+                    {
+                        if (run.Drink(command.Slot, Legal(target, combat), out var potion))
+                        {
+                            try { exchange.PotionUsed(command); }
+                            catch (Exception error) { Log.Warn("[WillOfTheSpire] Potion animation: " + error.Message); }
+                            await Apply(combat, potion, target, Live);
+                            await WaitForMotion(190);
+                        }
+                        break;
+                    }
+                    RefreshField();
+                    var selected = deck.Hand[command.Slot];
+                    bool pair = TurnDeck.TwoTargets(selected);
+                    var other = pair && command.Extra > 0 ? targets[command.Extra - 1] : null;
+                    if (other is not null && !Legal(other, combat)) break;
+                    if (pair && targets.Length != combat.Enemies.Count(e => Legal(e, combat))) break;
+                    if (selected.Base() is DrillCard.Sacrifice or DrillCard.Defiance &&
+                        !EnemyView.ValidSource(selected, VisibleEnemies(targets), command.Target)) break;
+                    if (selected.Base() == DrillCard.Enlist && expedition?.CanSummon() != true)
+                    {
+                        deck.SummonAllowed = false;
+                        break;
+                    }
+                    if (deck.TryResolve(command.Slot, Legal(target, combat), out var card, out var effect,
+                        target.CurrentHp, target.MaxHp, command.Payment - 1, pair ? -1 : command.Extra - 1,
+                        targets.Length == 1))
+                    {
+                        // Presentation failure cannot revoke a legal play or lose its effect.
+                        try { exchange.Resolved(command); }
+                        catch (Exception error) { Log.Warn("[WillOfTheSpire] Play animation: " + error.Message); }
+                        await WaitForMotion(250);
+                        if (!Live()) return;
+                        if (expedition is not null)
+                        {
+                            await expedition.Resolve(card, effect, target, other, targets, command.Payment > 0);
+                            deck.SummonAllowed = enlist && expedition.CanSummon();
+                        }
+                        else if (card.Base() is DrillCard.Sacrifice or DrillCard.Defiance)
+                            await ExpeditionBattle.Get(combat, deck).Resolve(card, effect, target, other, targets, false);
+                        else if (card.Base() is DrillCard.Reprieve or DrillCard.Brambles)
+                            await ExpeditionBattle.Get(combat, deck).DelayedCard(card, target);
+                        else if (card.Base() == DrillCard.Horn)
+                        {
+                            foreach (var enemy in targets)
+                            {
+                                if (!Live() || !Legal(enemy, combat)) continue;
+                                await Apply(combat, effect, enemy, Live);
+                                // Brass Ring applies once, not once per enemy.
+                                effect = new(TemporaryStrength: card.Upgraded() ? 3 : 2, BreakGuard: true);
+                            }
+                        }
+                        else if (effect != default) await Apply(combat, effect, target, Live);
+                    }
+                    break;
                 }
-                ulong now = Time.GetTicksMsec();
-                if (!Paused(tree))
-                    deck.Tick((now - lastTick) / 1000.0);
-                lastTick = now;
-                if (!deck.Active) break;
-                Status();
-                if (exchange is not null)
-                {
-                    if (exchange.Take() is not { } command) continue;
-                    if (command.Kind == DuelKind.Pass) break;
-                    targets.Select(command.Target);
-                    pending = command.Slot;
-                }
-                if (pending < 0) continue;
-
-                var target = Selected();
-                int index = pending;
-                pending = -1;
-                if (!deck.TryResolve(index, Legal(target, combat), out _, out var effect))
-                {
-                    Refresh();
-                    if (enemies.Length == 0) break;
-                    continue;
-                }
-
-                foreach (var button in buttons) button.Disabled = true;
-                targets.Disabled = true;
-                dialog.GetOkButton().Disabled = true;
-                if (effect != default)
-                    await Apply(combat, effect, target!, Live);
-                if (!Live() || !GodotObject.IsInstanceValid(dialog) || (!dialog.Visible && exchange is null) ||
-                    deck.Energy == 0 || deck.Hand.Count == 0) break;
-                targets.Disabled = false;
-                dialog.GetOkButton().Disabled = false;
-                Refresh();
-                if (enemies.Length == 0) break;
-                lastTick = Time.GetTicksMsec();
             }
         }
         finally
         {
-            if (GodotObject.IsInstanceValid(dialog))
-            {
-                dialog.Hide();
-                dialog.QueueFree();
-            }
+            exchange.End();
+            if (duel is not null) exchange.Sync(run);
+            await WaitForMotion(290);
         }
     }
 
-    private static async Task Apply(ICombatState combat, CardEffect effect, Creature target, Func<bool> live)
+    public static async Task Choose(Control parent, WillRun run, RunSeats? seats, DuelSession? duel,
+        Func<bool> current, Spoils? offer = null, WillRun.Stop? stop = null)
+    {
+        using var channel = new Channel(parent, seats, duel);
+        var tree = parent.GetTree();
+        var exchange = channel.Exchange;
+        try
+        {
+            if (duel is not null || seats?.Automatic == true) channel.Panel.WaitingForWill();
+            double left = stop?.Limit ?? 30;
+            if (stop is null) exchange.OfferReward(run, offer!, run.Form);
+            else exchange.OfferStop(run, stop, run.Form, stop.Limit);
+            ulong last = Time.GetTicksMsec();
+            while (left > 0 && channel.Panel.Visible && !channel.Stopped)
+            {
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                if (!channel.Panel.Visible || !current()) break;
+                ulong now = Time.GetTicksMsec();
+                bool paused = channel.Suspended || tree.Paused || RunManager.Instance.IsPaused;
+                if (!paused) left -= (now - last) / 1000.0;
+                last = now;
+                if (left <= 0 && !exchange.HasAccepted) break;
+                int seconds = (int)Math.Ceiling(Math.Max(0, left));
+                channel.Clock(seconds, paused);
+                if (paused || channel.Take() is not { } command) continue;
+                int? slot = command.Kind == DuelKind.Claim ? command.Slot : null;
+                bool settled = stop is null ? run.Finish(offer!, slot) : stop.Take(slot, command.Target);
+                if (settled && slot.HasValue && !exchange.Automatic)
+                {
+                    try { exchange.Receipt(command, run); }
+                    catch (Exception error) { Log.Warn("[WillOfTheSpire] Receipt animation: " + error.Message); }
+                    if (stop is null || stop.Done)
+                    {
+                        double delay = slot == WillRun.Stop.Forge ? 1.05 : .62;
+                        await tree.ToSignal(tree.CreateTimer(delay), SceneTreeTimer.SignalName.Timeout);
+                    }
+                }
+                if (stop is null || stop.Done || left <= 0) break;
+                exchange.OfferStop(run, stop, run.Form, seconds);
+            }
+        }
+        finally
+        {
+            stop?.Take(null);
+            exchange.End();
+            if (duel is not null) exchange.Sync(run);
+        }
+    }
+
+    internal static async Task Legacy(Task original, ICombatState combat, Creature dead, TurnDeck deck)
+    {
+        await original;
+        if (!dead.IsDead || !deck.TriggerLegacy()) return;
+        try
+        {
+            // Set the latch before HP loss. A secondary death cannot start a chain.
+            var survivors = combat.Enemies.Where(e => e != dead && e.IsAlive).ToArray();
+            if (survivors.Length == 0) return;
+            var context = new BlockingPlayerChoiceContext();
+            int stacks = deck.ActiveLegacies;
+            await CreatureCmd.Damage(context, survivors, 2m * stacks,
+                ValueProp.Unblockable | ValueProp.Unpowered, null, null, null);
+            foreach (var enemy in survivors)
+                if (enemy.IsAlive && combat.Enemies.Contains(enemy))
+                    await PowerCmd.Apply<StrengthPower>(context, enemy, stacks, enemy, null);
+        }
+        catch (Exception e) { Log.Error($"[WillOfTheSpire] Legacy: {e}"); }
+    }
+
+    internal static async Task Apply(ICombatState combat, CardEffect effect, Creature target, Func<bool> live)
     {
         var context = new BlockingPlayerChoiceContext();
         bool Valid() => live() && Legal(target, combat);

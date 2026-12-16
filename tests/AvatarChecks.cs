@@ -80,7 +80,7 @@ internal static partial class Checks
         if (!giant.Hand.Contains(Surge)) { giant.End(); giant.Begin(); }
         Assert(Play(giant, Surge) == new CardEffect(3, Vulnerable:1) && giant.Pressure == 0, "surge");
         Assert(new TurnDeck(new Random(),Avatar.WaterfallGiant).Pressure == 0, "no carry between fights");
-        Reject(() => new TurnDeck(new Random(),Avatar.Queen));
+        Reject(() => new TurnDeck(new Random(), (Avatar)99));
     }
 
     private static void Loopback()

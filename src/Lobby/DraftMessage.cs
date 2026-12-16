@@ -5,17 +5,25 @@ using WillOfTheSpire.Rules;
 
 namespace WillOfTheSpire.Lobby;
 
-public enum PacketKind : byte { Query, Acknowledge, Reply, Snapshot, Consent }
+public enum PacketKind : byte { Query, Acknowledge, Reply, Snapshot, Consent, Checkpoint }
 
 public struct DraftMessage : INetMessage
 {
     // Keep the handshake layout stable and bump this tag with the manifest.
-    public const uint Build = 0x000401;
+    public const uint Build = 0x000A00;
     public byte Consents;
+    // The two low bits are approvals. The remaining bits bind them to one save policy.
+    internal CheckpointMode Checkpoint
+    {
+        readonly get => (CheckpointMode)(Consents >> 2);
+        set => Consents = (byte)((Consents & 3) | ((int)value << 2));
+    }
     public uint Version;
     public PacketKind Kind;
     public uint Revision;
     public bool Volunteer;
+    // Replies and snapshots never need both flags, so the handshake keeps its original size.
+    public bool TrainingOnly;
     public DraftMode Mode;
     public Seat[]? Seats;
     public ulong? Winner;
@@ -36,7 +44,7 @@ public struct DraftMessage : INetMessage
         writer.WriteUInt(Version);
         writer.WriteByte((byte)Kind);
         writer.WriteUInt(Revision);
-        writer.WriteBool(Volunteer);
+        writer.WriteBool(Kind == PacketKind.Snapshot ? TrainingOnly : Volunteer);
         writer.WriteByte((byte)Mode);
         writer.WriteBool(Winner.HasValue);
         writer.WriteULong(Winner ?? 0);
@@ -57,7 +65,9 @@ public struct DraftMessage : INetMessage
         Version = reader.ReadUInt();
         Kind = (PacketKind)reader.ReadByte();
         Revision = reader.ReadUInt();
-        Volunteer = reader.ReadBool();
+        bool flag = reader.ReadBool();
+        Volunteer = Kind != PacketKind.Snapshot && flag;
+        TrainingOnly = Kind == PacketKind.Snapshot && flag;
         Mode = (DraftMode)reader.ReadByte();
         bool winnerKnown = reader.ReadBool();
         ulong id = reader.ReadULong();

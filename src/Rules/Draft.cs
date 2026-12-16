@@ -17,6 +17,7 @@ internal sealed class Draft(ulong host)
     public uint Revision { get; private set; }
     public IReadOnlyList<Seat> Seats { get; private set; } = [];
     public Roster? Result { get; private set; }
+    internal void RestartConsent() => Revision++;
 
     public bool CanDraw => Mode != DraftMode.Off && Result is null &&
         Seats.Count is >= 2 and <= 4 && Seats.All(s => s.Compatible);

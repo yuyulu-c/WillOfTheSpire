@@ -1,12 +1,32 @@
+using MegaCrit.Sts2.Core.Entities.Players;
+
 namespace WillOfTheSpire.Rules;
 
-internal enum DrillMode { Direct, Loopback, Beast, Matriarch, Giant }
+internal enum DrillMode { Direct, Loopback, Beast, Matriarch, Giant, Expedition, AgainstWill }
+internal enum CheckpointMode : byte { Off, New, Resume }
 
 // Validate the final roster again after generation. Character selection order is not identity.
 internal sealed record RunSeats(Roster Roster, bool IsWill, bool IsSoloDrill)
 {
     public DrillMode Practice { get; init; }
+    public CheckpointMode Checkpoint { get; init; }
+    public bool Chapters => Practice is DrillMode.Expedition or DrillMode.AgainstWill;
+    public bool Automatic => IsSoloDrill && Practice == DrillMode.AgainstWill;
     public bool UsesLoopback => IsSoloDrill && Practice != DrillMode.Direct;
+
+    // Preserve the host's seat order across differently ordered local player lists.
+    // Never mutate the real run/lobby when computing the climber-only projection.
+    internal Player[]? ProjectClimbers(IReadOnlyList<Player> players, IEnumerable<ulong> lobby)
+    {
+        if (IsSoloDrill || Roster.Climbers.Count is < 1 or > 3 ||
+            players.Count != Roster.Climbers.Count + 1) return null;
+        var members = lobby.ToArray();
+        var expected = Roster.Climbers.Append(Roster.Will).ToHashSet();
+        if (members.Length != players.Count || expected.Count != players.Count ||
+            !expected.SetEquals(members) || !expected.SetEquals(players.Select(p => p.NetId))) return null;
+        var byId = players.ToDictionary(p => p.NetId);
+        return Roster.Climbers.Select(id => byId[id]).ToArray();
+    }
     public Avatar? Form => Practice switch
     {
         DrillMode.Beast => Avatar.CeremonialBeast,

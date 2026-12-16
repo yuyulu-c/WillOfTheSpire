@@ -16,10 +16,14 @@ internal static class DuelHooks
     private static DuelSession? current;
 
     internal static DuelSession? ForRun(RunState state) =>
-        current is { Exchange: not null, Connected: true } session && ReferenceEquals(state, session.Run)
+        current is { Exchange: not null, Disposed: false } session && ReferenceEquals(state, session.Run)
             ? session : null;
 
     public static WillConsole? Console => current?.Console;
+
+    [HarmonyPrefix, HarmonyPatch(typeof(StartRunLobby), nameof(StartRunLobby.SetReady))]
+    private static bool Ready(StartRunLobby __instance, bool ready) =>
+        !ready || SelectHooks.CanReady(__instance);
 
     [HarmonyPrefix, HarmonyPatch(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.BeginRun))]
     private static bool Start(NCharacterSelectScreen __instance)
@@ -44,7 +48,12 @@ internal static class DuelHooks
     {
         if (current is not { Exchange: not null } session || !ReferenceEquals(session.Lobby, lobby))
             return true;
-        var chosen = players.Single(p => p.NetId == lobby.NetService.NetId);
+        if (session.Seats.ProjectClimbers(players, lobby.Players.Select(p => p.id)) is not [var chosen] ||
+            chosen.NetId != lobby.NetService.NetId)
+        {
+            Close();
+            throw new InvalidOperationException("Duel roster changed before launch.");
+        }
         // Never mutate a multiplayer Player's NetId. Build the sole real player with
         // the same identity as the game's new singleplayer service.
         var climber = Player.CreateForNewRun(chosen.Character, chosen.UnlockState,
@@ -80,8 +89,13 @@ internal static class DuelHooks
             return;
         }
         session.Run = state;
+        CheckpointHooks.Start(state, session.Seats);
         Log.Info("[WillOfTheSpire] Duel attached: one climber, no Will entity.");
     }
+
+    internal static DuelSession? Launching(Player player) =>
+        current is { Exchange: not null, Run: null, Disposed: false } duel &&
+        ReferenceEquals(duel.SelectedClimber, player) ? duel : null;
 
     [HarmonyPostfix, HarmonyPatch(typeof(NRun), nameof(NRun._Process))]
     private static void Update()
@@ -94,14 +108,14 @@ internal static class DuelHooks
     {
         if (current is not { Exchange: not null } session || !ReferenceEquals(session.Lobby, __instance))
             return;
-        if (session.Run is not null) disconnectSession = false;
+        if (session.Run is not null || session.SelectedClimber is not null) disconnectSession = false;
         else if (disconnectSession) Close();
     }
 
     [HarmonyPrefix, HarmonyPatch(typeof(RunManager), nameof(RunManager.CleanUp))]
     private static void Finish()
     {
-        if (current?.Exchange is not null) Close();
+        if (current is { Exchange: not null, Run: not null }) Close();
     }
 
     public static void LeaveSelection()

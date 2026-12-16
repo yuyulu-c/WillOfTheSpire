@@ -1,8 +1,66 @@
-# 交接与版本流程 · v0.4.1
+# 交接与版本流程 · v0.10.0
 
-日期：2026-12-14。已有本地 Git 仓库，分支 main 跟踪 origin/main。作者账号 yuyulu-c。作者自行提交，每版末尾提供命令，不自动提交或发布。正式 UI 暂缓。
+日期：2026-12-16。已有本地 Git 仓库，分支 main 跟踪 origin/main。作者账号 yuyulu-c。作者自行提交，每版末尾提供命令，不自动提交或发布。本轮作者要求尽可能保留原版手牌操作与动画，后续自主审核，不要求作者做实机测试。
 
-## 本轮交接
+## 本轮交接 · v0.10.0
+
+- 主仓库 `D:\123mc\WillOfTheSpire`，main / origin/main，HEAD 09dd759。以 v0.9.0 源码包的 73 个文件为基线，直至本版仍有 v0.5.0 起的累计未提交改动。未替换游戏内 v0.7.0、未碰玩家存档、未代提交发布。[预发布文案](RELEASE-v0.10.0.md)。
+- 单人章节或对抗自动意志：F8 双席抽取，选对应模式后可选是否新建或继续独立检查点。双人需相同身份重新组队（可仅由原意志报名），爬塔端选策略，变更策略废止旧同意。普通训练、固定化身、3～4 席、未开启检查点的对局不写本功能的文件。
+- CheckpointHooks 在 SaveManager.SaveRun 请求时，按当前 RunState 引用筛选。进章未选、奖励未结算、章节错位不写入。使用 RunManager.ToSave 和游戏 JSON 类型元数据；WillRun.Capture 只收长期进度及独立随机种子/次数。不保存界面、连接、战斗临时状态，操作粒度不是单张牌。CheckpointFile 在 `user://WillOfTheSpire/checkpoints/` 按档案及身份分槽，同目录临时文件、摘要及覆盖前复核。OnEnded 将活动槽标记结束；普通清理不作判负。存档仅供本机私用，摘要不是反作弊。
+- 载入复用选人过场，拦截匹配生成玩家的 NGame.StartNewSingleplayerRun。双人只恢复爬塔端唯一单人模拟。重要：SetUpSavedSingleplayer 会先调用 IncrementNumReloads 再 InitializeShared。两处只对匹配的保存对象、RunState 临时隔离，防止写回原版当前局；不要只在载入后改 ShouldSave。游戏、Mod 与游戏存档 schema 不做跨版本迁移。LoadRun 后补商店与篝火，战后读档依赖原版 PreFinishedRoom，仍需实际运行验证。
+- 协议 0x000A00。DraftMessage.Consents 高位存检查点策略，低两位仍是同意位。DuelMessage 增加会话号；DuelPulse 由爬塔端发起，意志端只回复绑定席位。2 秒探测，6 秒等待冻结，20 秒自动接管（试验值）。恢复时 TurnExchange.RestoreControl 仅重发未结步骤或空闲库存，不增加活动步骤剩余时间，不打断已受理动作。真实服务报告断开则关闭旧链路，不支持 Steam 热重连。
+- 42 组、4526 条规则断言及接口检查，详见 [测试范围](TESTING.md)。已用原生 ActionQueueSet 离线验证 2～4 席共 9 种位置投影。此版尚未接入实际多爬塔者路径，下一阶段核对 RunLobby.PlayerIds、LocalContext、MapSelectionSynchronizer、RewardSynchronizer、校验和与结束回合屏障。特别是意志当房主时不能把爬塔者动作广播给意志或要求其投票；不要只改人数上限。继续验证原版商店/营地恢复过场、私有选择超时和跨章边界。
+- 美术独立目录和 ART-02 没变。只由作者启动 Gemini，后续仍依 STATUS.md。四张图沿用本地预览，不进常规包或源码包。
+
+## v0.9.0 历史记录
+
+- 真实源码 `D:\123mc\WillOfTheSpire`，基线 HEAD 09dd759，作者尚未提交的 v0.5.0 至 v0.8.0 都在本工作树内。中断恢复时按 v0.8.0 源码包逐个核验了 58 个原始文件。最新安装目录及日志为 v0.7.0，测试服 v0.115.0。此轮未改安装版或存档，不代提交、推送或发布。[预发布文案](RELEASE-v0.9.0.md)。
+- 独立美术工作区 `D:\123mc\WillOfTheSpire-Art`，**只由作者调用 Gemini**。ART-02 已替换旧的纯静物、木刻和禁止参考原版的规则。以作者确认的硬边平涂、双参考、真实动作和自然代价为准，保留美术方微调的提示词。不要用仓库模板覆盖 STATUS.md，不导入 concepts、refs 或 preview。B01 三张及 B02 催踏 v5 共 4 张接入本地包。下一张收步，随后冲线，按实时 STATUS.md 续接。详见 [逐卡任务](GEMINI_ART.md)、[导入与打包](../art/README.md)。
+- WillPortraits 按基础枚举缓存，WillCards 只在标有 Face 的副本 UpdatePortrait 后改图，避免池复用切回模板图。导入默认只读，-Apply 默认仅写 artifacts/reviewed-cards。带 local-preview 的压缩包不上传；常规与源码包不含待审图片。
+- WillGrid 的原生领奖、谋划不进入玩家 overlay 栈；商店仅提取价格、预览与按钮，篝火使用只读 RestSiteOption。NativeChoices 和 WillInspection 清理热键、焦点、详情。CarrySelection 维护排序前下标，锁定可空选。HandMotion 两端使用原版出牌、飞行和消耗；远端没有战斗房间，补坐标及洗牌拖尾，能力牌仍有简化表现。
+- 协议 0x000900。TurnExchange 的 Clock 不增加步骤，Refresh 仅允许当前控制者与未结算步骤；重发同一快照并废止旧步骤，不重置时间。Refresh 不等于 Steam 重连。Receipt 私有、PotionUsed 是可见战斗反馈；都只在结算后发送。Route 使用独立修订号，不能抢占选择步骤或投票。WillMap 仅展示已经生成的路线，不调用房间生成或原版随机路径生成。
+- Release 离线检查 35 组、4334 条规则断言及程序集检查，另有导入与包内映射检查。[验证范围](TESTING.md)。待真实运行环境核对选牌异步退出、跨章标记、远端动画、控件层级与地图长图滚动。后续优先稳定房间边界的保存与恢复、同一身份重新接管和多人队列隔离，不能靠解除人数判断上线三四人模式。
+- 下面 GitHub 命令会把 v0.5.0 至 v0.9.0 的累计源码一起纳入。发布前检查暂存区，排除美术参考、未审图、原版资源、日志与构建产物。
+
+## v0.8.0 历史记录
+
+- 真实源码 D:\123mc\WillOfTheSpire，main 跟踪 yuyulu-c/WillOfTheSpire。开始时 HEAD 09dd759，未提交的 v0.5.0、v0.6.0、v0.7.0 均保留，下方命令会一起提交。安装目录和此前日志仍为 v0.4.1。未替换安装版、改动游戏文件或存档、代提交或发布。[预发布文案](RELEASE-v0.8.0.md)。
+- 作者以三张截图明确要求原版 UI。NativePileView 直接实例化 NCardPileScreen / NDeckViewScreen，复用 NCardGrid、NScrollbar、NCardViewSortButton、NTickbox 及 NInspectCardScreen。DetachedScreens 只对自己标记的场景根跳过三项玩家生命周期回调，不接管原版牌堆、不暂停战斗。WillCards 按可变模型引用绑定显示内容，滚动复用或详情预览时重绘，不能按模板 ID 区分重复牌。WillGrid 仅负责领牌或购物服务，不再浏览牌堆。
+- WillHud 使用不绑定 Player 的 NCombatPilesContainer，暂时隐藏本地原始牌堆和手牌，退出时恢复。手牌两端都使用 NHandCardHolder，远端显式设置坐标，不能调用依赖真实 ActiveHolders 的 SetDefaultTargets。战斗内原版飞牌动画仍需实际战斗场景。意志牌继续共用占位图。抽牌顺序按原规则隐藏，不实现截图中额外的下轮洗牌预测。
+- 协议 0x000800：Turn.Deck 传意志长期牌组快照，Draw 仅为剩余抽牌堆。爬塔端 Observed 投影剔除新增 Deck。Library / Reward 仍使用 Draw 作为库存快照。PileEntry 保存排序前下标，锻造传原始 Claim.Target，主机再次校验。查牌不改倒计时；新步骤或关闭时清理模态、热键、详情与焦点。
+- 测试服 v0.115.0 Release 离线验证 29 组、3814 条规则断言与程序集检查，详见 [验证范围](TESTING.md)。未启动游戏，不能将接口检查写成 UI 实测。下次有隔离的游戏运行条件时优先核对：牌堆滚动复用、空堆反馈、顶栏命中、详情层级、超时关闭、单机切回爬塔者与远端选人场景下的控件初始化。日志关键词 Opening native pile、Hand update failed、Native hand。后续仍有进度恢复、重连交还和 3～4 人实战等任务。
+
+## v0.7.0 历史记录
+
+- 继续使用 D:\123mc\WillOfTheSpire。开工时 HEAD 是 09dd759（v0.4.1），v0.5.0、v0.6.0 均在未提交的工作树里。下方命令可以一次提交三阶段改动。未安装、未改存档、未代为提交或发布。[预发布文案](RELEASE-v0.7.0.md)。
+- 双人默认章节试战，房主抽取前可切「仅训练牌组」。协议 0x000700，DraftMessage 的同一标志位用于 Reply 报名和 Snapshot 模式，换设置重置报名。原有双人结构不变：爬塔者运行唯一单人模拟和本地判定，意志留在选人场景。3～4 人仍只预演。不要仅放开人数校验。
+- ChapterDraft 改为消息渲染。TrainingTurn.ChapterStart 在进章后锁地图，首战前补查。TurnExchange 私有 Avatars / Carry / Chest 选择，Mark 保存最后合法整组下标，Lock 最终确认，超时锁定已有选择；不同阶段 / 步 / 发件人不能交叉提交。只有 Public 帧投影到爬塔端，首战 Reveal 之后开放小队地图 F8。爬塔端负责模拟，界面保密不是抵抗改客户端的加密。远端 IntentView 仅读可见 NIntent，未显示按未知处理，不从 NextMove 预测。
+- 独立入口「单人爬塔 · 对抗自动意志」与掉线接管共用 WillPilot。决策只依赖意志消息，仍走授权端校验。已受理的指令先处理，后续拒绝原连接指令，接管不可逆。DuelHooks.ForRun 在意志离开后保留模拟绑定直到清理。爬塔端掉线没有权威模拟可接管，不判胜负。没有实现存档、重连交还、多人观战地图。
+- 血肉献祭校验支付者和受益者，不能献祭最后主敌人至死。用原生 DamageResult 的实际伤害计数，死亡馈赠延迟至主效果之后。不屈意志在 CreatureCmd.ApplyDamageResults 前处理最终受击者，使用同一 DamageResult 的 init setter 更新扣血与击杀判定；不处理 Kill/Escape，不改伤害预览。转阶段和原生复活优先，须实测特殊首领。公共牌已接齐 12 张。
+- ChestHooks 限普通试战的单爬塔者、TreasureRoom 且原版生成一件普通/罕见/稀有遗物。用原版 GetLosingMove 判胜，不生成玩家或额外遗物；争夺成功把原生投票改为跳过，在 OnRelicsAwarded 最终回调确认未发给小队后再结算 40/65/95 金币（暂定）。不争夺章节奖励。多人远端与本地可分别提交，先到的请求暂存。尚未验证真实点击、跳过回调及遗物池行为。
+- 本机测试服 v0.115.0，27 组检查、3702 条规则断言及程序集接口检查通过。[验证范围](TESTING.md)。没有启动游戏，不能据此宣称 Steam 联机、玩家实体隔离、UI 或原版异步结算已实测。
+- 下一步优先解决权威模拟状态保存与可恢复边界、验证同一意志玩家身份再交还控制权，补充暂停/超时纠偏和远端地图。多人实际同步要求独立的意志席位、玩家集合及动作队列验证。不要把 AI 接管写成已能断线重连。作者不要求逐项实测或再次确认，继续自动检查；不自动提交、发布或改安装目录。
+
+## v0.6.0 历史记录
+
+- 在尚未提交的 v0.5.0 工作树上继续，没有回退前一版文件。可合并为一个 v0.6.0 提交。实际仓库 D:\123mc\WillOfTheSpire；[预发布文案](RELEASE-v0.6.0.md)。未安装、未提交、未推送、未发布。作者要求后续持续自主推进，不要求作者逐项实测。
+- 入口为单人普通选人页 F8 → 2 席抽取 → 章节试战 · 化身与继承。不要误用固定练习入口。DrillMode.Expedition 仍是单机双端，RunSeats.Form 为空，真实化身取 WillRun.Form。RunHooks.AfterActEntered 按当前 Act 选化身，首次战斗前补查，未知区域或关底不盲选。ChapterDraft 读取真实关底，点选或超时随机；继承按原牌组下标锁定，WillRun.Advance 校验后一次性替换。首战揭晓用独立淡入标题，单机操作者自然能看到自己的选择。
+- AvatarKit 映射 12 套牌和专属初始效果。专属遗物是规则状态，未注入原版可掉落遗物池。ExpeditionBattle 记录怪物实例而非槽位；处理薄膜、诱引、近卫、退潮、落款、跨轮格挡/力量与入列。仅含入列的牌组追加跟随者预加载路径。除章节模式外，仅限打出临时荆棘/延迟易伤时建立该战状态。
+- 牌的最高位标记单张升级；必须用 Base() 做规则匹配。战术部署有 4 个配方，调度用 KeepOptions/Retained 掩码，支付从高位索引移除时一同平移。DuelMessage 的 Payment 与 Extra 从 1 起，Extra 为第二只怪或第二张支付牌。锻造走 Claim.Target（从 0 起的长期牌位）。Drink 仅在意志回合重新校验怪物后扣库存。Library 是只读库存快照，地图 F8 或双人等待时查阅。协议 0x000600，不与旧客户端混用。
+- 试战平衡值：选化身另加 20 金，锻造 60、药水 35、死亡馈赠 85；精英只有遗物和可选牌，不给金币。药水三种。绝境反扑目前保守排除整个首领房。共 36 张化身牌、10 张通用牌。未实现公共牌：血肉献祭、不屈意志。
+- 22 组离线检查，1886 条规则断言另加游戏接口检查。覆盖 54 条化身路径和原训练长局。参见 [自动检查](TESTING.md)。没有启动 Godot、没有实测 Steam。优先核对进章过场与暂停、原生手牌移交、异步死亡顺序、跟随者空位和减伤命中；不得标为实机通过。
+- 下一阶段：补公共牌的支付及致命伤害保护，优先保留原版转阶段、复活与原生结算；宝箱需真实争夺、去重和稀有度换金，不能凭空发金币。再接真实双端的私有化身选择、跨章确认、首战前保密与公开视图。当前双人仍只用训练牌组，不支持完整地图、断线 AI、重连、存档、3～4 人实战或正式服兼容承诺。
+
+## v0.5.0 历史记录
+
+- 作者确认 v0.4.1 启用问题已解决、已提交。本轮从干净的 main 开始。v0.5.0 [预发布文案](RELEASE-v0.5.0.md)。未改游戏本体、安装目录或存档，不代提交或发布。
+- 试战共用 TrainingTurn.Channel。Direct 在进程内直接提交，Loopback 经过真实编解码，双人按 DuelSession 发送，爬塔端以 Observed 展示只读结果。成功结算才发 Resolved。真实意志端仍驻留选人界面，没有 NCombatRoom，不能冒充已做出完整战场。两端需同版。
+- WillConsole 用 Control 承接手势，WillHud 临时借用能量、牌堆、结束回合文字，退出恢复小队手牌。WillCards 使用无 Owner 的可变显示模板，运行时覆盖标题、效果、费用和统一占位图。HandMotion 调用 NCard、NHandCardHolder、HandPosHelper、目标箭头、出牌及飞牌特效；不加入玩家实际手牌，不执行玩家打牌命令。远端使用轻量插值替代战斗专用动画。WillGrid 用于查看各堆、领牌和购物。
+- WillRun 按 RunState 绑定长期练习牌组、99 金、遗物。TurnDeck 每战复制，抽牌堆预览排序；蓄梦支付手牌位使用从 1 开始的编号，0 是首个合法攻击。AfterCombatVictory 处理胜利奖励，按战斗去重。NMapScreen.TravelToMapCoord 完成后处理试战商店和篝火，按房间实例去重。练习流程为先意志后小队，尚不是双方并发的正式地图交互。
+- 测试服 0.115.0，17 组离线检查、490 条规则断言和接口检查通过，含四套各 48 场、每场 9 轮。检查了原版手牌布局计算和测试服字段签名，不是游戏内渲染或双机实测。详见 [自动检查](TESTING.md)。缺口：Godot 场景焦点、暂停、拖动命中框、切场动画、异步网络顺序、真实双机断线。不要把未实际运行的部分标成通过。
+- 下一阶段优先在隔离运行条件具备时自动查验 UI，关注 Native hand 和 Hand update failed。接着补地图牌组入口、锻造炼药与能力牌，按实际关底实现化身与跨章继承。当前训练以指定化身贯穿全局，未改动原定章节规则；新增价格和三种练习遗物为测试值。
+
+## v0.4.1 历史记录
 
 - 作者已上传 v0.4.0，实测单机双端跳过意志回合。两次开局均有普通 run 存档，无 Solo drill 或意志回合异常记录。确定未进入试战，但旧日志无法区分未启用、选人界面状态丢失等原因。
 - v0.4.1：Preview 的下拉选择直接更新 Room.Practice，默认关闭，重置或换席清空。RunHooks 通过当前 StartRunLobby 获取选择，再按生成的 Player 绑定本局。仅匹配的普通单人试战禁用本局保存。不设置全局「下一局」标记。版本校验随补丁更新。
@@ -74,7 +132,7 @@
 git status --short
 git branch --show-current
 git remote -v
-git add -- Directory.Build.props README.md CHANGELOG.md docs/HANDOFF.md docs/TESTING.md docs/RELEASE-v0.4.1.md src tests
+git add -- Directory.Build.props README.md CHANGELOG.md docs src tests art tools
 git diff --cached --stat
 git diff --cached --check
 git diff --cached
@@ -83,10 +141,10 @@ git diff --cached
 确认分支非空、远端归属正确、暂存区只有本次要发布的文件后，才执行：
 
 ```powershell
-git commit -m "fix: v0.4.1 修复单机试战启用与开局绑定"
+git commit -m "feat: v0.10.0 独立检查点、意志控制权交还与小队队列验证"
 git push origin main
-git tag -a v0.4.1 -m "尖塔意志 v0.4.1 单机试战启动热修复"
-git push origin v0.4.1
+git tag -a v0.10.0 -m "尖塔意志 v0.10.0 试战版"
+git push origin v0.10.0
 git log -1 --oneline
 ```
 

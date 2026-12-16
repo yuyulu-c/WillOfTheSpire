@@ -22,7 +22,13 @@ public static class Entry
         harmony.CreateClassProcessor(typeof(SelectHooks)).Patch();
         harmony.CreateClassProcessor(typeof(RunHooks)).Patch();
         harmony.CreateClassProcessor(typeof(DuelHooks)).Patch();
-        Log.Info($"[WillOfTheSpire] 0.4.1 / {ModHelper.GetGameVersion()} / F8: lobby preview");
+        harmony.CreateClassProcessor(typeof(ExpeditionBattle)).Patch();
+        harmony.CreateClassProcessor(typeof(ChestHooks)).Patch();
+        harmony.CreateClassProcessor(typeof(WillCards)).Patch();
+        harmony.CreateClassProcessor(typeof(WillGrid)).Patch();
+        harmony.CreateClassProcessor(typeof(DetachedScreens)).Patch();
+        harmony.CreateClassProcessor(typeof(CheckpointHooks)).Patch();
+        Log.Info($"[WillOfTheSpire] 0.10.0 / {ModHelper.GetGameVersion()} / F8: lobby preview");
     }
 }
 
@@ -32,6 +38,13 @@ internal static class SelectHooks
     private static Preview? active;
 
     internal static RunSeats? Pair(StartRunLobby lobby) => active?.Pair(lobby);
+
+    internal static bool CanReady(StartRunLobby lobby)
+    {
+        if (active?.AwaitingConsent(lobby) != true) return true;
+        active.Show();
+        return false;
+    }
 
     internal static RunSeats? Capture(StartRunLobby lobby, List<Player> players) =>
         active?.Capture(lobby, players);
@@ -65,10 +78,17 @@ internal static class SelectHooks
     [HarmonyPostfix, HarmonyPatch(nameof(NCharacterSelectScreen._Input))]
     private static void Input(NCharacterSelectScreen __instance, InputEvent __0)
     {
+        if (__0 is InputEventKey { Pressed: true, Echo: false } &&
+            __0.IsActionPressed(MegaCrit.Sts2.Core.ControllerInput.MegaInput.viewMap) &&
+            __instance.IsVisibleInTree() && DuelHooks.Console is { Visible: false } hidden && hidden.ToggleMap())
+        {
+            __instance.GetViewport().SetInputAsHandled();
+            return;
+        }
         if (__0 is InputEventKey { Keycode: Key.F8, Pressed: true, Echo: false }
             && __instance.IsVisibleInTree() && active?.Screen == __instance)
         {
-            if (DuelHooks.Console is { } console) console.Show();
+            if (DuelHooks.Console is { } console) console.ToggleBook();
             else active.Show();
         }
     }

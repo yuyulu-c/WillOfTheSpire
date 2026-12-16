@@ -13,6 +13,7 @@ AssemblyLoadContext.Default.Resolving += (ctx, name) =>
     return File.Exists(path) ? ctx.LoadFromAssemblyPath(path) : null;
 };
 Checks.Run();
+foreach (var mod in args) Checks.VerifyModFolder(mod);
 
 internal static partial class Checks
 {
@@ -44,6 +45,37 @@ internal static partial class Checks
             ("Two-party duel consent and turn exchange", Duel),
             ("Avatar cards, relics and turn boundaries", AvatarRules),
             ("In-process duel transport with native game packets", Loopback),
+            ("Permanent deck and elite rewards", Progression),
+            ("Reward and resolution message contracts", RewardWire),
+            ("Merchant, camp, price and expiry rules", Stops),
+            ("Upgrade, potion, power and inventory lifecycle", Inventory),
+            ("Regional bosses, three-act inheritance and upgraded copies", Chapters),
+            ("All 54 three-act routes with per-round card conservation", Routes),
+            ("Tactics recipes, payment, retention and expiry", TacticsChecks),
+            ("Twelve kits and multi-target payment packets", KitChecks),
+            ("Reward cards and localized names", GrowthCards),
+            ("Four 48-battle campaigns with real message serialization", Campaign),
+            ("Sacrifice, lethal damage and target exclusions", Protection),
+            ("Private chapter decisions, sync and reveal", PrivateDraft),
+            ("Visible intents and solo challenger activation", IntentProjection),
+            ("Handoff during active decisions, AI plays twelve kits", Pilot),
+            ("Chest arbitration and single payment", Treasure),
+            ("Pile snapshots, localization and deck ordering", PileViews),
+            ("Sorted forge selection through real packets", SortedForge),
+            ("Native choice slot mapping, carry and payments", ChoiceViews),
+            ("Authoritative clocks and private view recovery", ClockRecovery),
+            ("Private receipts after settled decisions", Receipts),
+            ("Local pauses, late frames and potion confirmations", FinalAction),
+            ("Portrait catalog and PNG boundaries", Portraits),
+            ("Read-only routes, native map glyphs and graph limits", RouteProjection),
+            ("Chapter inventory, reveal and repeatable room RNG", CheckpointInventory),
+            ("Host/guest checkpoint negotiation and stale consent", CheckpointPolicy),
+            ("Atomic paired saves, corruption, races and retirement", CheckpointStorage),
+            ("Game JSON checkpoint and room boundary", NativeCheckpoint),
+            ("Session heartbeats, stale responses and handoff", PulseRecovery),
+            ("Control return across private decisions and AI payments", LiveRecovery),
+            ("Native action queues with two to four projected seats", NativeQueues),
+            ("Native HUD and animation contracts", GameChecks.Visuals),
             ("Harmony targets", GameChecks.Hooks)
         };
         foreach (var item in cases)

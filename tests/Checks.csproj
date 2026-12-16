@@ -6,5 +6,6 @@
     <ProjectReference Include="../src/WillOfTheSpire.csproj"/>
     <AssemblyMetadata Include="GameData" Value="$(DataDir)"/>
     <None Include="../src/WillOfTheSpire.json" Link="WillOfTheSpire.json" CopyToOutputDirectory="PreserveNewest"/>
+    <None Include="../docs/CARD_ART.json;../docs/GEMINI_ART.md;../art/STATUS.template.md" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
 </Project>
